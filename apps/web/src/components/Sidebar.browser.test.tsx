@@ -1807,8 +1807,6 @@ it("renders chat tree children with native sidebar rows and supports drag adopti
     environmentId: activeProject.environmentId,
     threadId: threads[0]!.id,
   };
-  threads.unshift(threadShell(activeProject.id, 100));
-  // A real wall-clock minute tick mid-test re-renders every row and reads as a leak.
   vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
   vi.mocked(useProjects).mockReturnValue([activeProject]);
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
@@ -1826,12 +1824,13 @@ it("renders chat tree children with native sidebar rows and supports drag adopti
     routeThreadRef,
   });
 
-  const parent = threads[0]!,
-    child = threads[1]!;
+  // Compare matching titles at the demo width so wrapping does not affect row height.
+  const parent = threads[1]!,
+    child = threads[2]!;
   changeTree(() => ({ enabled: true }));
   stack.defer(() => changeTree(() => ({})));
   await using screen = await render(
-    <SidebarProvider>
+    <SidebarProvider style={{ "--sidebar-width": "360px" } as React.CSSProperties}>
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
     </SidebarProvider>,
   );
@@ -1864,7 +1863,9 @@ it("renders chat tree children with native sidebar rows and supports drag adopti
   for (const thread of [parent, child]) {
     expect(line(thread).querySelector('[data-testid="sidebar-row-outline"]')).not.toBeNull();
   }
-  expect(line(parent).getBoundingClientRect().height).toEqual(line(child).getBoundingClientRect().height);
+  expect(line(parent).getBoundingClientRect().height).toEqual(
+    line(child).getBoundingClientRect().height,
+  );
   await screen.getByRole("button", { name: "Collapse", exact: true }).click();
   expect(line(child).closest(".chat-fold")?.getAttribute("aria-hidden")).toBe("true");
 });
