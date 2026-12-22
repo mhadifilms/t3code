@@ -1,3 +1,5 @@
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { isParentChat, parentGroup } from "./parentChats";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -2148,6 +2150,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
+  const resolveChatDrop = (point: { x: number; y: number }) => {
+    const key = contextDragKeyRef.current;
+    if (!key || !showThreadList || projectFolders !== null) return null;
+    const child = threadByKeyRef.current.get(key);
+    if (!child || isParentChat(child) || contextDragThreads().length !== 1) return null;
+    const row = document
+      .elementsFromPoint(point.x, point.y)
+      .map((el) => el.closest<HTMLElement>("[data-thread-item], [data-parent-chat]"))
+      .find((el) => el && el.dataset.threadItem !== key);
+    if (!row || !threadListRef.current?.contains(row)) return null;
+    const rect = row.getBoundingClientRect();
+    // The left side stays available for reordering, including dragging out.
+    if (point.x < rect.left + rect.width * 0.68) return null;
+    const parent = threadByKeyRef.current.get(
+      row.dataset.threadItem ?? row.dataset.parentChat ?? "",
+    );
+    if (
+      !parent ||
+      (parent.group && !isParentChat(parent)) ||
+      (child.group && child.group.id === parent.group?.id) ||
+      !readEnvironmentThreadGroupsEnabled(child.environmentId) ||
+      !readEnvironmentThreadGroupsEnabled(parent.environmentId) ||
+      !canOperateThreads([parent, child])
+    )
+      return null;
+    return { row, parent, child };
+  };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
@@ -2162,7 +2191,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!contextDrag && scroll?.outside) flushSync(updateDragState);
     else updateDragState();
     const folderMove = contextDrag ? null : resolveFolderMove(point);
-    showFolderMoveTarget(folderMove?.row ?? null);
+    const chatDrop = contextDrag ? null : resolveChatDrop(point);
+    showFolderMoveTarget(chatDrop?.row ?? folderMove?.row ?? null);
+    if (chatDrop) {
+      moveThreadContextDragGhost(point, {
+        title: gt`Move under ${{ title: chatDrop.parent.title }}`,
+        count: 1,
+      });
+      return true;
+    }
     if (!contextDrag) {
       if (scroll?.outside) {
         scroll.outside = false;
@@ -2190,6 +2227,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    const drop = resolveChatDrop(point);
+    if (drop) {
+      const group = parentGroup(drop.parent);
+      if (group)
+        void (async () => {
+          if (
+            !drop.parent.group &&
+            (await setThreadGroups([{ thread: drop.parent, group }])).length
+          )
+            return;
+          await setThreadGroups([{ thread: drop.child, group }]);
+        })();
+      return true;
+    }
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;
@@ -2505,7 +2556,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             section,
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            ...(isParentChat(thread) || (outline.collapsed && key !== routeRowThreadKey)
+              ? { hidden: true }
+              : {}),
           },
         ];
       });
@@ -3368,6 +3421,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadByKeyRef.current.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
+        const parentChat =
+          thread.group &&
+          threads.find(
+            (candidate) => candidate.group?.id === thread.group?.id && isParentChat(candidate),
+          );
         const threadWorkspacePath =
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
@@ -3395,7 +3453,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ),
                 canTriage: threadTriagePermitted(threadRef.environmentId),
                 ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                  ? { grouped: !!thread.group }
+                  ? {
+                      grouped: !!thread.group,
+                      canStartChild: !thread.group || isParentChat(thread),
+                      canReportToParent: !!parentChat && !isParentChat(thread),
+                    }
                   : {}),
                 branch: thread.branch ?? null,
                 isPinned,
@@ -3457,6 +3519,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "report-to-parent":
+            if (parentChat) {
+              const ref = scopeThreadRef(parentChat.environmentId, parentChat.id);
+              useComposerDraftStore
+                .getState()
+                .addThreadContexts(ref, [threadContextRecord(threadRef, thread.title)], {
+                  insertAtCaret: false,
+                });
+              await navigateToThread(ref);
+            }
+            return;
+          case "new-child-chat": {
+            const group = parentGroup(thread);
+            if (!group || (!thread.group && (await setThreadGroups([{ thread, group }])).length))
+              return;
+            await handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+              group,
+            });
+            return;
+          }
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;
@@ -4229,6 +4311,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
+                            onOpenParent={navigateToThread}
+                            onParentMenu={handleThreadContextMenu}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}

@@ -1,4 +1,12 @@
 {
+  "8c0dbcb545cfc1f3": ["Przenieś pod ", ["title"]],
+  "97a3ed738390c11b": "Nowy czat podrzędny",
+  "4156bd641b8ddf9e": "Dodaj do szkicu czatu nadrzędnego",
+  "d8c573c4c4413e58": "Pokaż czaty podrzędne",
+  "6bb99a02c0cd8934": "Ukryj czaty podrzędne",
+  "e4e9c9bd3dadce3f": "Nie udało się utworzyć czatu podrzędnego",
+  "6de522e09a569c99": "Utworzono czat. Połącz się ponownie, aby zgrupować go na pasku bocznym.",
+  "08f01f0720925118": "Utwórz kopię jako czat podrzędny",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",
   "fb3692e31c480e22": "Nagraj dźwięk",

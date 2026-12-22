@@ -115,3 +115,13 @@ describe("buildSidebarThreadMenuItems", () => {
     ]);
   });
 });
+
+it("offers explicit child and draft actions only in the corresponding sidebar rows", () => {
+  const ids = (options: Partial<ThreadActionMenuState>) => {
+    const items = buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: true, ...options });
+    return items.flatMap((item) => [item.id, ...(item.children ?? []).map((child) => child.id)]);
+  };
+  expect(ids({ canStartChild: true })).toContain("new-child-chat");
+  expect(ids({ canReportToParent: true })).toContain("report-to-parent");
+  expect(ids({})).not.toContain("report-to-parent");
+});

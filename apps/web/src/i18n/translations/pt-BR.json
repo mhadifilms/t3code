@@ -1,4 +1,12 @@
 {
+  "8c0dbcb545cfc1f3": ["Mover para baixo de ", ["title"]],
+  "97a3ed738390c11b": "Novo chat filho",
+  "4156bd641b8ddf9e": "Adicionar ao rascunho do chat pai",
+  "d8c573c4c4413e58": "Mostrar chats filhos",
+  "6bb99a02c0cd8934": "Ocultar chats filhos",
+  "e4e9c9bd3dadce3f": "Não foi possível criar o chat filho",
+  "6de522e09a569c99": "Chat criado. Reconecte-se para agrupá-lo na barra lateral.",
+  "08f01f0720925118": "Criar cópia como chat filho",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",

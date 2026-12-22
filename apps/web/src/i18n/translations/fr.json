@@ -1,4 +1,12 @@
 {
+  "8c0dbcb545cfc1f3": ["Déplacer sous ", ["title"]],
+  "97a3ed738390c11b": "Nouvelle discussion enfant",
+  "4156bd641b8ddf9e": "Ajouter au brouillon de la discussion parente",
+  "d8c573c4c4413e58": "Afficher les discussions enfants",
+  "6bb99a02c0cd8934": "Masquer les discussions enfants",
+  "e4e9c9bd3dadce3f": "Impossible de créer la discussion enfant",
+  "6de522e09a569c99": "Discussion créée. Reconnectez-vous pour la regrouper depuis la barre latérale.",
+  "08f01f0720925118": "Dupliquer en discussion enfant",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",

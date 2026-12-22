@@ -1598,6 +1598,37 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
+  it("shows a parent once and collapses only its children", async () => {
+    const proj = project("family");
+    const group = { id: "main_parent_1234567890123456", name: "Parent" };
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      ["parent", "child"].map((id) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          projectId: proj.id,
+          id: ThreadId.make(id),
+          title: id,
+          group,
+        }),
+      ),
+    );
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const parent = () => screen.container.querySelector<HTMLButtonElement>("[data-parent-chat]");
+    const rows = () => screen.container.querySelectorAll("[data-thread-item]");
+    await expect.poll(() => parent()?.textContent).toContain("parent");
+    expect(rows()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Hide child chats" }));
+    expect(rows()).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Show child chats" }));
+    expect(rows()).toHaveLength(1);
+  });
+
   // regression: #62559 grouped rows drew the project icon after the layout hid it
   it("hides the project icon on a grouped row when the layout hides it", async () => {
     const previousSettings = getClientSettings();
