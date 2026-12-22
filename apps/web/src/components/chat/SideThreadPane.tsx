@@ -1,3 +1,4 @@
+import { useChatTree } from "../chatTreeState";
 import { parentGroup } from "../parentChats";
 import { useSetThreadGroups } from "../ThreadGroupDialog";
 import { newThreadId } from "~/lib/utils";
@@ -206,6 +207,7 @@ export default function SideThreadPane(props: {
       : parentRef;
   const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
+  const treeMode = useChatTree().enabled;
   const kind = sideThreadKindOf(threadMeta) ?? "subagent";
   const isSideChat = kind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
@@ -405,6 +407,7 @@ export default function SideThreadPane(props: {
             {title}
           </h2>
           {canOperate &&
+          !treeMode &&
           parentShell &&
           readEnvironmentThreadGroupsEnabled(parentRef.environmentId) ? (
             <Button

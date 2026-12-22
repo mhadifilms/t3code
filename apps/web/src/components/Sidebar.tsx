@@ -1,4 +1,6 @@
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { ChatTree } from "./ChatTree";
+import { useChatTree } from "./chatTreeState";
 import { isParentChat, parentGroup } from "./parentChats";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -1109,6 +1111,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
+  const treeMode = useChatTree().enabled;
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const manualProjectOrder = useClientSettings(
     (settings) => settings.sidebarProjectSortOrder === "manual",
@@ -4054,7 +4057,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {showEmptyState ? (
+          {showEmptyState && !(treeMode && threads.length) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -4107,7 +4110,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {showThreadList ? (
+          {showThreadList && treeMode && threads.length > 0 ? (
+            <ChatTree
+              threads={threads}
+              active={routeThreadKey}
+              open={(chat) => void navigateToThread(scopeThreadRef(chat.environmentId, chat.id))}
+              report={(parent, child, added) => {
+                const ref = scopeThreadRef(parent.environmentId, parent.id);
+                const store = useComposerDraftStore.getState();
+                const prompt = store.getComposerDraft(ref)?.prompt ?? "";
+                store.setPrompt(
+                  ref,
+                  [prompt, added ? "Added child chat:" : "Detached child chat:"]
+                    .filter(Boolean)
+                    .join("\n"),
+                );
+                store.addThreadContexts(
+                  ref,
+                  [threadContextRecord(scopeThreadRef(child.environmentId, child.id), child.title)],
+                  { insertAtCaret: false },
+                );
+                void navigateToThread(ref);
+              }}
+            />
+          ) : showThreadList ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

@@ -1,3 +1,4 @@
+import { useChatTree } from "./chatTreeState";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -811,6 +812,7 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
+  const treeMode = useChatTree().enabled;
   // Selects a quote link's location only: any other navigation would render the outgoing
   // thread once more before the route's params change.
   const routeCitationHref = useLocation({ select: selectAssistantCitationHref });
@@ -1173,6 +1175,7 @@ export default function ChatView(props: ChatViewProps) {
     contextThreadId === null ? null : scopeThreadRef(environmentId, contextThreadId);
   const sideChatParentTitle = useQuietThreadShellSelector(sideChatParentRef, selectShellTitle);
   const parentThreadLink = (() => {
+    if (treeMode) return null;
     if (sideChatParentRef !== null) {
       const title = sideChatParentTitle ?? gt`Parent thread`;
       // Embedded, the parent is the view around it.
@@ -3504,6 +3507,11 @@ export default function ChatView(props: ChatViewProps) {
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
   const sideChat = useSideChat({
+    openChild: treeMode
+      ? (ref) => {
+          void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+        }
+      : undefined,
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
       runtimeMode,

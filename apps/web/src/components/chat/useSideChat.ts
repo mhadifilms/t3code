@@ -56,6 +56,7 @@ type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: stri
  * at once when another side chat is still starting, so the caller can keep what it would have sent.
  */
 export function useSideChat(input: {
+  readonly openChild?: ((ref: ScopedThreadRef) => void) | undefined;
   readonly threadRef: ScopedThreadRef | null;
   readonly readSettings: () => {
     readonly runtimeMode: RuntimeMode;
@@ -127,7 +128,8 @@ export function useSideChat(input: {
         return false;
       }
       unconfirmedForks.clear(threadRef, commandId, turnKey);
-      useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+      if (input.openChild) input.openChild(targetRef);
+      else useRightPanelStore.getState().openThread(threadRef, targetThreadId);
       return true;
     }
     // Stored before sending so a reload while the fork is in flight still resends it.
@@ -139,7 +141,7 @@ export function useSideChat(input: {
         sourceThreadId: threadRef.threadId,
         targetThreadId,
         // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-        title: "Side chat",
+        title: input.openChild ? "Child chat" : "Side chat",
       },
     });
     if (fork._tag === "Failure") {
@@ -216,7 +218,8 @@ export function useSideChat(input: {
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
-    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    if (input.openChild) input.openChild(targetRef);
+    else useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
   const begin = async (content: SideChatStart) => {

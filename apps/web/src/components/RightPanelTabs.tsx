@@ -1,3 +1,4 @@
+import { useChatTree } from "./chatTreeState";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -394,6 +395,7 @@ function RightPanelEmptyState(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const treeMode = useChatTree().enabled;
   const [highlight, setHighlight] = useState(-1);
 
   const actions = [
@@ -456,7 +458,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddSubagents
+    ...(!treeMode && props.onAddSubagents
       ? [
           {
             label: msg("Subagents"),
@@ -472,7 +474,7 @@ function RightPanelEmptyState(props: {
     ...(props.onAddSideChat
       ? [
           {
-            label: msg("Side chat"),
+            label: treeMode ? msg("Child chat") : msg("Side chat"),
             description: msg("Ask a side question while this thread keeps working."),
             icon: MessagesSquare,
             shortcut: "S",
@@ -1294,6 +1296,7 @@ function RightPanelTab(
 }
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+  const treeMode = useChatTree().enabled;
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -1429,7 +1432,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddSubagents
+    ...(!treeMode && props.onAddSubagents
       ? [
           {
             label: msg("Subagents"),
@@ -1444,7 +1447,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(props.onAddSideChat
       ? [
           {
-            label: msg("Side chat"),
+            label: treeMode ? msg("Child chat") : msg("Side chat"),
             icon: MessagesSquare,
             shortcut: "S",
             available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
