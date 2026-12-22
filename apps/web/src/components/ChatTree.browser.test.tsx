@@ -21,7 +21,16 @@ it("opens a child, detaches it and lets the parent report the change", async () 
   changeTree(() => ({ enabled: true }));
   try {
     await using screen = await render(
-      <ChatTree threads={[parent, child]} active={chatKey(parent)} open={open} report={report} />,
+      <ChatTree
+        threads={[parent, child]}
+        active={chatKey(parent)}
+        renderRow={(chat) => (
+          <li>
+            <button onClick={() => open(chat)}>{chat.title}</button>
+          </li>
+        )}
+        report={report}
+      />,
     );
     const click = (name: string) => screen.getByRole("button", { name, exact: true }).click();
     await click("Timing");

@@ -1,3 +1,4 @@
+import { changeTree, chatKey } from "./chatTreeState";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -1796,4 +1797,63 @@ describe("sidebar thread project name", () => {
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
   });
+});
+
+it("renders chat tree children with native sidebar rows and supports drag adoption", async () => {
+  using stack = new DisposableStack();
+  const activeProject = project("active");
+  const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
+  const routeThreadRef: ScopedThreadRef = {
+    environmentId: activeProject.environmentId,
+    threadId: threads[0]!.id,
+  };
+  threads.unshift(threadShell(activeProject.id, 100));
+  // A real wall-clock minute tick mid-test re-renders every row and reads as a leak.
+  vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: {
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+    },
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef,
+  });
+
+  const parent = threads[0]!,
+    child = threads[1]!;
+  changeTree(() => ({ enabled: true }));
+  stack.defer(() => changeTree(() => ({})));
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
+  const line = (thread: EnvironmentThreadShell) =>
+    screen.container
+      .querySelector('[data-thread-item="' + CSS.escape(chatKey(thread)) + '"]')!
+      .closest(".chat-line")!;
+  const dataTransfer = new DataTransfer();
+  for (const [node, type] of [
+    [child, "dragstart"],
+    [parent, "dragover"],
+    [parent, "drop"],
+  ] as const) {
+    await act(() => {
+      line(node).dispatchEvent(
+        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }),
+      );
+    });
+  }
+  expect(line(child).closest(".chat-family")).toBe(line(parent).closest(".chat-family"));
+  expect(line(child).closest(".chat-fold")).not.toBeNull();
+  await screen.getByRole("button", { name: "Collapse", exact: true }).click();
+  expect(line(child).closest(".chat-fold")?.getAttribute("aria-hidden")).toBe("true");
 });

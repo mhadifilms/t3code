@@ -1,14 +1,13 @@
+import {
+  PROJECT_ICON_COLORS,
+  projectIconTintClassName,
+  projectIconColorClassName,
+} from "../projectIconColors";
+import "./chatTree.css";
 import { useState, type ReactNode } from "react";
 import type { EnvironmentThreadShell as Chat } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  MoreHorizontalIcon,
-  ArrowUpLeftIcon,
-  MessageSquareIcon,
-  LoaderCircleIcon,
-} from "lucide-react";
+import { ChevronDownIcon, MoreHorizontalIcon, ArrowUpLeftIcon } from "lucide-react";
 import {
   useChatTree,
   chatKey,
@@ -21,12 +20,12 @@ import {
 export function ChatTree({
   threads,
   active,
-  open,
+  renderRow,
   report,
 }: {
   threads: readonly Chat[];
   active: string | null;
-  open: (chat: Chat) => void;
+  renderRow: (chat: Chat, parent: string | undefined, last: boolean) => ReactNode;
   report: (parent: Chat, child: Chat, added: boolean) => void;
 }) {
   const tree = useChatTree();
@@ -61,13 +60,13 @@ export function ChatTree({
       expanded.add(k);
   }
   const move = (id: string, p: string | null) => {
-    if (!canMove(parents, id, p)) return;
+    if ((parents.get(id) ?? null) === p || !canMove(parents, id, p)) return;
     changeTree((t) => moveChat(t, id, parents.get(id) ?? null, p));
     setDrag(null);
     setOver(null);
     setMenu(null);
   };
-  const row = (id: string, level: number): ReactNode => {
+  const row = (id: string, last: boolean): ReactNode => {
     const c = chats.get(id)!;
     const p = parents.get(id);
     const kids = (children.get(id) ?? []).filter((k) => expanded.has(k));
@@ -77,13 +76,32 @@ export function ChatTree({
       else folded.add(id);
       changeTree((t) => ({ ...t, folded: [...folded] }));
     };
-    const Chevron = folded.has(id) ? ChevronRightIcon : ChevronDownIcon;
+    const grouped = kids.length > 0;
+    const color =
+      tree.colors?.[id] ??
+      (["emerald", "blue", "rose", "violet", "amber", "cyan"] as const)[
+        Array.from(id).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 6
+      ]!;
+    const closed = folded.has(id);
+
     return (
-      <li key={id}>
+      <li
+        key={id}
+        className={[
+          "chat-branch",
+          grouped && !p && "chat-family",
+          grouped && !p && projectIconTintClassName(color),
+          p && !last && grouped && "chat-through",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
         <div
           draggable
           onDragStart={(e) => {
             e.dataTransfer.setData("application/x-t3-chat", id);
+            e.dataTransfer.effectAllowed = "move";
+            setMenu(null);
             setDrag(id);
           }}
           onDragEnd={() => {
@@ -91,7 +109,7 @@ export function ChatTree({
             setOver(null);
           }}
           onDragOver={(e) => {
-            if (drag && canMove(parents, drag, id)) {
+            if (drag && parents.get(drag) !== id && canMove(parents, drag, id)) {
               e.preventDefault();
               setOver(id);
             }
@@ -102,53 +120,70 @@ export function ChatTree({
               move(drag, id);
             }
           }}
-          style={{ paddingInlineStart: 4 + Math.min(level, 6) * 14 }}
-          className={
-            "group flex h-8 items-center gap-1 rounded-md pr-1 text-sm hover:bg-sidebar-row-hover " +
-            (over === id
-              ? "ring-1 ring-primary bg-accent"
-              : active === id
-                ? "bg-sidebar-accent"
-                : "")
-          }
+          onDragLeave={(e) => {
+            if (
+              !(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) &&
+              over === id
+            )
+              setOver(null);
+          }}
+          className="chat-line"
+          data-target={over === id || undefined}
+          data-moving={drag === id || undefined}
         >
-          {kids.length ? (
-            <button aria-label={folded.has(id) ? "Expand" : "Collapse"} onClick={toggle}>
-              <Chevron size={15} />
+          {grouped ? (
+            <button
+              className={"chat-toggle " + projectIconColorClassName(color)}
+              aria-expanded={!closed}
+              aria-label={closed ? "Expand" : "Collapse"}
+              onClick={toggle}
+            >
+              <ChevronDownIcon size={14} />
             </button>
-          ) : (
-            <span className="w-[15px]" />
-          )}
-          <button
-            onClick={() => open(c)}
-            title={c.title}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          >
-            {isThreadWorking(c) ? (
-              <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-primary" />
-            ) : (
-              <MessageSquareIcon className="size-3.5 shrink-0 opacity-55" />
-            )}
-            <span className="truncate">{c.title}</span>
-          </button>
+          ) : null}
+          <ul className="min-w-0 flex-1">{renderRow(c, p ?? undefined, last)}</ul>
           {notes.length > 0 ? (
             <span title="Child changes" className="size-1.5 rounded-full bg-amber-500" />
           ) : null}
           {kids.length > 0 ? (
-            <button onClick={toggle} className="text-xs opacity-60">
+            <button onClick={toggle} className="min-w-5 pe-2 text-xs tabular-nums opacity-60">
               {kids.length}
             </button>
           ) : null}
           <button
             aria-label={"Manage " + c.title}
-            className="p-1 opacity-50 hover:opacity-100"
+            className="chat-manage"
+            aria-expanded={menu === id}
             onClick={() => setMenu(menu === id ? null : id)}
           >
             <MoreHorizontalIcon size={14} />
           </button>
         </div>
         {menu === id ? (
-          <div className="mx-2 grid gap-2 rounded-md border p-2 text-xs">
+          <div
+            className="mx-2 grid gap-3 rounded-md border bg-popover p-3 text-xs text-popover-foreground shadow-sm"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setMenu(null);
+            }}
+          >
+            {grouped && !p ? (
+              <div className="flex flex-wrap gap-1">
+                {PROJECT_ICON_COLORS.map((item) => (
+                  <button
+                    key={item.value}
+                    aria-label={"Color " + item.value}
+                    aria-pressed={color === item.value}
+                    className={
+                      "size-4 rounded-full aria-pressed:ring-1 ring-offset-1 ring-offset-popover " +
+                      item.swatchClassName
+                    }
+                    onClick={() =>
+                      changeTree((t) => ({ ...t, colors: { ...t.colors, [id]: item.value } }))
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
             {p ? (
               <>
                 <button onClick={() => move(id, null)}>Move to top level</button>
@@ -204,18 +239,28 @@ export function ChatTree({
             </button>
           </div>
         ) : null}
-        {!folded.has(id) && kids.length > 0 ? <ul>{kids.map((k) => row(k, level + 1))}</ul> : null}
+        {grouped ? (
+          <div className="chat-fold" aria-hidden={closed} inert={closed}>
+            <ul className={p ? "ms-4" : ""}>{kids.map((k, i) => row(k, i === kids.length - 1))}</ul>
+          </div>
+        ) : null}
       </li>
     );
   };
   return (
-    <div className="px-1 py-2">
-      {drag ? (
+    <li
+      className="list-none relative"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setMenu(null);
+      }}
+    >
+      {drag && parents.get(drag) ? (
         <div
-          className="sticky top-0 z-10 flex items-center gap-2 rounded border border-dashed bg-background p-2 text-xs"
+          data-target={over === "root" || undefined}
+          className="data-target:bg-accent data-target:border-primary sticky top-0 z-10 -mb-9 h-9 flex items-center gap-2 rounded border border-dashed bg-background p-2 text-xs"
           onDragOver={(e) => {
             e.preventDefault();
-            setOver(null);
+            setOver("root");
           }}
           onDrop={(e) => {
             e.preventDefault();
@@ -226,15 +271,15 @@ export function ChatTree({
           Move to top level
         </div>
       ) : null}
-      <ul>
+      <ul className="grid gap-1">
         {children
           .get(null)
           ?.filter((id) => expanded.has(id))
-          .map((id) => row(id, 0))}
+          .map((id) => row(id, true))}
       </ul>
       <button className="p-2 text-xs text-muted-foreground" onClick={() => setAll(!showAll)}>
         {showAll ? "Hide settled chats" : "Show settled chats"}
       </button>
-    </div>
+    </li>
   );
 }

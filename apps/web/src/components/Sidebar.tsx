@@ -4032,30 +4032,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {showThreadList && treeMode && threads.length > 0 ? (
-            <ChatTree
-              threads={threads}
-              active={routeThreadKey}
-              open={(chat) => void navigateToThread(scopeThreadRef(chat.environmentId, chat.id))}
-              report={(parent, child, added) => {
-                const ref = scopeThreadRef(parent.environmentId, parent.id);
-                const store = useComposerDraftStore.getState();
-                const prompt = store.getComposerDraft(ref)?.prompt ?? "";
-                store.setPrompt(
-                  ref,
-                  [prompt, added ? "Added child chat:" : "Detached child chat:"]
-                    .filter(Boolean)
-                    .join("\n"),
-                );
-                store.addThreadContexts(
-                  ref,
-                  [threadContextRecord(scopeThreadRef(child.environmentId, child.id), child.title)],
-                  { insertAtCaret: false },
-                );
-                void navigateToThread(ref);
-              }}
-            />
-          ) : showThreadList ? (
+          {showThreadList ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -4108,28 +4085,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      treeLast?: boolean,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
-                      const outline = outlines.get(threadKey);
-                      const rowVariant = outline
-                        ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                      const outline = treeMode ? undefined : outlines.get(threadKey);
+                      const rowVariant =
+                        treeMode || outline
+                          ? "outline"
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
+                            treeMode ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -4137,14 +4117,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            treeLast ??
+                            (outline?.collapsed === true || outline?.members.at(-1) === thread)
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
-                            dragState?.activeKey === threadKey && !isContextDrag
-                              ? dragState.targetSection !== "settled" &&
-                                dragState.targetGroup !== null
-                              : null
+                            treeMode
+                              ? Boolean(folderRow)
+                              : dragState?.activeKey === threadKey && !isContextDrag
+                                ? dragState.targetSection !== "settled" &&
+                                  dragState.targetGroup !== null
+                                : null
                           }
                           activeGroup={outline?.active}
                           groupTint={
@@ -4186,7 +4169,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                          isActive={routeRowThreadKey === threadKey}
+                          isActive={(treeMode ? routeThreadKey : routeRowThreadKey) === threadKey}
                           revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -4231,6 +4214,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />
                       );
                     };
+                    if (treeMode && threads.length)
+                      return (
+                        <ChatTree
+                          threads={threads}
+                          active={routeThreadKey}
+                          renderRow={(chat, parent, last) =>
+                            renderThreadRow(chat, "active", parent, last)
+                          }
+                          report={(parent, child, added) => {
+                            const ref = scopeThreadRef(parent.environmentId, parent.id);
+                            const store = useComposerDraftStore.getState();
+                            const prompt = store.getComposerDraft(ref)?.prompt ?? "";
+                            store.setPrompt(
+                              ref,
+                              [prompt, added ? "Added child chat:" : "Detached child chat:"]
+                                .filter(Boolean)
+                                .join("\n"),
+                            );
+                            store.addThreadContexts(
+                              ref,
+                              [
+                                threadContextRecord(
+                                  scopeThreadRef(child.environmentId, child.id),
+                                  child.title,
+                                ),
+                              ],
+                              { insertAtCaret: false },
+                            );
+                            void navigateToThread(ref);
+                          }}
+                        />
+                      );
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
