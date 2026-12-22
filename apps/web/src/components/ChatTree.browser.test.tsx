@@ -23,7 +23,6 @@ it("opens a child, detaches it and lets the parent report the change", async () 
     await using screen = await render(
       <ChatTree
         threads={[parent, child]}
-        open={open}
         active={chatKey(parent)}
         renderRow={(chat) => (
           <li>
@@ -34,8 +33,6 @@ it("opens a child, detaches it and lets the parent report the change", async () 
       />,
     );
     const click = (name: string) => screen.getByRole("button", { name, exact: true }).click();
-    await click("Release");
-    expect(open).toHaveBeenCalledWith(parent);
     await click("Timing");
     expect(open).toHaveBeenCalledWith(child);
     await click("Manage Timing");

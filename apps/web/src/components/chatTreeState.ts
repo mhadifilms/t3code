@@ -14,7 +14,6 @@ const subscribe = (fn: () => void) => {
 const read = () => localStorage.getItem(key) ?? "{}";
 type Tree = {
   enabled?: boolean;
-  icons?: Record<string, string>;
   colors?: Record<string, import("@t3tools/contracts").ProjectIconColor>;
   parents?: Record<string, string | null>;
   folded?: string[];

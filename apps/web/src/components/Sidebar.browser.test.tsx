@@ -1860,10 +1860,11 @@ it("renders chat tree children with native sidebar rows and supports drag adopti
     range.selectNodeContents(title);
     return range.getBoundingClientRect().left;
   };
-  expect(titleLeft(child)).toBeGreaterThan(titleLeft(parent));
-  expect(line(parent).getBoundingClientRect().height).toBeLessThan(
-    line(child).getBoundingClientRect().height,
-  );
+  expect(titleLeft(child) - titleLeft(parent)).toBeGreaterThanOrEqual(16);
+  for (const thread of [parent, child]) {
+    expect(line(thread).querySelector('[data-testid="sidebar-row-outline"]')).not.toBeNull();
+  }
+  expect(line(parent).getBoundingClientRect().height).toEqual(line(child).getBoundingClientRect().height);
   await screen.getByRole("button", { name: "Collapse", exact: true }).click();
   expect(line(child).closest(".chat-fold")?.getAttribute("aria-hidden")).toBe("true");
 });

@@ -4219,9 +4219,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <ChatTree
                           threads={threads}
                           active={routeThreadKey}
-                          open={(chat) =>
-                            void navigateToThread(scopeThreadRef(chat.environmentId, chat.id))
-                          }
                           renderRow={(chat, parent, last) =>
                             renderThreadRow(chat, "active", parent, last)
                           }

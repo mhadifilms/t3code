@@ -7,18 +7,7 @@ import "./chatTree.css";
 import { useState, type ReactNode } from "react";
 import type { EnvironmentThreadShell as Chat } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  ChevronDownIcon,
-  MoreHorizontalIcon,
-  ArrowUpLeftIcon,
-  FilmIcon,
-  MessagesSquareIcon,
-  CodeXmlIcon,
-  LayersIcon,
-  RocketIcon,
-  AudioLinesIcon,
-  LoaderCircleIcon,
-} from "lucide-react";
+import { ChevronDownIcon, MoreHorizontalIcon, ArrowUpLeftIcon } from "lucide-react";
 import {
   useChatTree,
   chatKey,
@@ -28,25 +17,14 @@ import {
   moveChat,
 } from "./chatTreeState";
 
-const icons = {
-  Film: FilmIcon,
-  Chat: MessagesSquareIcon,
-  Code: CodeXmlIcon,
-  Layers: LayersIcon,
-  Launch: RocketIcon,
-  Audio: AudioLinesIcon,
-};
-
 export function ChatTree({
   threads,
   active,
-  open,
   renderRow,
   report,
 }: {
   threads: readonly Chat[];
   active: string | null;
-  open: (chat: Chat) => void;
   renderRow: (chat: Chat, parent: string | undefined, last: boolean) => ReactNode;
   report: (parent: Chat, child: Chat, added: boolean) => void;
 }) {
@@ -81,16 +59,6 @@ export function ChatTree({
     for (let k: string | null = id; k && !expanded.has(k); k = parents.get(k) ?? null)
       expanded.add(k);
   }
-  const working = new Map<string, number>();
-  const selected = new Set<string>();
-  for (const id of expanded) {
-    const busy = isThreadWorking(chats.get(id)!);
-    if (!busy && id !== active) continue;
-    for (let k: string | null = id; k; k = parents.get(k) ?? null) {
-      if (busy) working.set(k, (working.get(k) ?? 0) + 1);
-      if (id === active) selected.add(k);
-    }
-  }
   const move = (id: string, p: string | null) => {
     if ((parents.get(id) ?? null) === p || !canMove(parents, id, p)) return;
     changeTree((t) => moveChat(t, id, parents.get(id) ?? null, p));
@@ -115,8 +83,6 @@ export function ChatTree({
         Array.from(id).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 6
       ]!;
     const closed = folded.has(id);
-    const Icon = icons[tree.icons?.[id] as keyof typeof icons] ?? MessagesSquareIcon;
-    const busy = working.get(id) ?? 0;
 
     return (
       <li
@@ -161,64 +127,29 @@ export function ChatTree({
             )
               setOver(null);
           }}
-          className={grouped ? "chat-line chat-heading" : "chat-line"}
-          data-nested={grouped && p ? true : undefined}
-          data-thread-item={grouped ? id : undefined}
-          data-current={active === id || undefined}
+          className={p ? "chat-line" : "chat-line chat-root"}
           data-target={over === id || undefined}
           data-moving={drag === id || undefined}
         >
           {grouped ? (
-            <>
-              <button
-                className="chat-toggle text-icon-muted"
-                aria-expanded={!closed}
-                aria-label={closed ? "Expand" : "Collapse"}
-                onClick={toggle}
-              >
-                <ChevronDownIcon className="size-3" />
-              </button>
-              <button
-                type="button"
-                data-sidebar-row={id}
-                data-sidebar-parent={p ?? undefined}
-                aria-current={id === active ? "page" : undefined}
-                title={c.title}
-                onClick={() => open(c)}
-                className={
-                  "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pe-2.5 text-left text-sm font-medium hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring " +
-                  (selected.has(id)
-                    ? "text-sidebar-foreground"
-                    : "text-sidebar-foreground/85 hover:text-sidebar-foreground")
-                }
-              >
-                <Icon className={"size-4 shrink-0 " + projectIconColorClassName(color)} />
-                <span dir="auto" className="min-w-0 flex-1 truncate">
-                  {c.title}
-                </span>
-                {busy > 0 && (
-                  <span
-                    title="Working chats"
-                    className="flex items-center gap-1 text-xs font-normal text-info-foreground"
-                  >
-                    <LoaderCircleIcon className="size-3 motion-safe:animate-spin" />
-                    {busy}
-                  </span>
-                )}
-                {notes.length > 0 && (
-                  <span title="Child changes" className="size-1.5 rounded-full bg-amber-500" />
-                )}
-                <span
-                  aria-hidden
-                  className="min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums"
-                >
-                  {kids.length}
-                </span>
-              </button>
-            </>
-          ) : (
-            <ul className="min-w-0 flex-1">{renderRow(c, p ?? undefined, last)}</ul>
-          )}
+            <button
+              className={"chat-toggle " + projectIconColorClassName(color)}
+              aria-expanded={!closed}
+              aria-label={closed ? "Expand" : "Collapse"}
+              onClick={toggle}
+            >
+              <ChevronDownIcon size={14} />
+            </button>
+          ) : null}
+          <ul className="min-w-0 flex-1">{renderRow(c, p ?? undefined, last)}</ul>
+          {notes.length > 0 ? (
+            <span title="Child changes" className="size-1.5 rounded-full bg-amber-500" />
+          ) : null}
+          {kids.length > 0 ? (
+            <button onClick={toggle} className="min-w-5 pe-2 text-xs tabular-nums opacity-60">
+              {kids.length}
+            </button>
+          ) : null}
           <button
             aria-label={"Manage " + c.title}
             className="chat-manage"
@@ -235,22 +166,7 @@ export function ChatTree({
               if (e.key === "Escape") setMenu(null);
             }}
           >
-            {grouped && (
-              <div className="flex gap-1">
-                {Object.entries(icons).map(([name, Glyph]) => (
-                  <button
-                    key={name}
-                    aria-label={"Icon " + name}
-                    aria-pressed={Glyph === Icon}
-                    className="rounded p-1 hover:bg-accent aria-pressed:bg-accent"
-                    onClick={() => changeTree((t) => ({ ...t, icons: { ...t.icons, [id]: name } }))}
-                  >
-                    <Glyph className="size-4" />
-                  </button>
-                ))}
-              </div>
-            )}
-            {grouped ? (
+            {grouped && !p ? (
               <div className="flex flex-wrap gap-1">
                 {PROJECT_ICON_COLORS.map((item) => (
                   <button
@@ -325,7 +241,7 @@ export function ChatTree({
         ) : null}
         {grouped ? (
           <div className="chat-fold" aria-hidden={closed} inert={closed}>
-            <ul className={p ? "ms-5" : ""}>{kids.map((k, i) => row(k, i === kids.length - 1))}</ul>
+            <ul className="ms-5">{kids.map((k, i) => row(k, i === kids.length - 1))}</ul>
           </div>
         ) : null}
       </li>
