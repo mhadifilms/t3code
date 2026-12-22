@@ -1,4 +1,12 @@
 {
+  "8c0dbcb545cfc1f3": ["Move under ", ["title"]],
+  "97a3ed738390c11b": "New child chat",
+  "4156bd641b8ddf9e": "Add to parent draft",
+  "d8c573c4c4413e58": "Show child chats",
+  "6bb99a02c0cd8934": "Hide child chats",
+  "e4e9c9bd3dadce3f": "Could not create child chat",
+  "6de522e09a569c99": "Chat created. Reconnect to group it from the sidebar.",
+  "08f01f0720925118": "Fork as child",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",

@@ -20,6 +20,8 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "new-child-chat"
+  | "report-to-parent"
   | GroupMenuId
   | "rename"
   | "regenerate-title"
@@ -111,6 +113,8 @@ export interface ThreadActionMenuState {
   readonly isPoppedOut?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly canStartChild?: boolean;
+  readonly canReportToParent?: boolean;
   readonly grouped?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
@@ -417,6 +421,12 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.canStartChild
+      ? [{ id: "new-child-chat" as const, label: resolve(msg("New child chat")) }]
+      : []),
+    ...(state.canReportToParent
+      ? [{ id: "report-to-parent" as const, label: resolve(msg("Add to parent draft")) }]
+      : []),
     ...(state.grouped !== undefined
       ? [
           {

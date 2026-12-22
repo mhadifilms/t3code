@@ -1,3 +1,5 @@
+import { contextMenuSourceOf } from "../../contextMenuSource";
+import { isParentChat } from "../parentChats";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -26,7 +28,12 @@ import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type {
+  ProjectIconColor,
+  ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadGroup,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -243,6 +250,12 @@ export function useSidebarOutlines(input: {
 
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  onParentMenu?: (
+    ref: ScopedThreadRef,
+    point: { x: number; y: number },
+    source: ReturnType<typeof contextMenuSourceOf>,
+  ) => void;
+  onOpenParent?: (ref: ScopedThreadRef) => void;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -265,6 +278,8 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
+  const parent = props.onOpenParent ? members.find(isParentChat) : undefined;
+  const headingTitle = parent?.title ?? group.name;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   const m = useMessages();
@@ -380,25 +395,59 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
+      {parent ? (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={collapsed ? gt`Show child chats` : gt`Hide child chats`}
+          aria-expanded={!collapsed}
+          onClick={props.onToggle}
+        >
+          <ChevronDownIcon className={cn("size-3", collapsed && "-rotate-90")} />
+        </Button>
+      ) : null}
       <button
         type="button"
         data-sidebar-row={id}
+        data-parent-chat={
+          parent ? scopedThreadKey(scopeThreadRef(parent.environmentId, parent.id)) : undefined
+        }
+        onContextMenu={
+          parent && props.onParentMenu
+            ? (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onParentMenu?.(
+                  scopeThreadRef(parent.environmentId, parent.id),
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }
+            : undefined
+        }
         data-sidebar-parent={
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
-        aria-expanded={!collapsed}
-        onClick={props.onToggle}
+        aria-expanded={parent ? undefined : !collapsed}
+        onClick={
+          parent
+            ? () => props.onOpenParent?.(scopeThreadRef(parent.environmentId, parent.id))
+            : props.onToggle
+        }
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
+          "data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
-        />
+        {parent ? null : (
+          <ChevronDownIcon
+            className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+          />
+        )}
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
           render={
@@ -406,18 +455,18 @@ export function SidebarThreadGroup(props: {
               ref={(name) => {
                 if (name === null) return;
                 return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                  setCutOffName(name.scrollWidth > name.clientWidth ? headingTitle : null),
                 );
               }}
               className="min-w-0 flex-1 truncate"
-              dir={textDirection(group.name)}
+              dir={textDirection(headingTitle)}
             />
           }
-          label={group.name}
+          label={headingTitle}
           align="start"
-          disabled={cutOffName !== group.name || isDragging || menuOpen}
+          disabled={cutOffName !== headingTitle || isDragging || menuOpen}
         >
-          {group.name}
+          {headingTitle}
         </SharedTooltipTrigger>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
@@ -448,7 +497,7 @@ export function SidebarThreadGroup(props: {
             </>
           ) : (
             <>
-              {members.length}
+              {members.length - (parent ? 1 : 0)}
               {props.outline.partial ? "+" : null}
             </>
           )}
