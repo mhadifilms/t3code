@@ -22,6 +22,7 @@ import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { useChatTree, changeTree } from "../chatTreeState";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -112,13 +113,30 @@ function LabsWarning({ targetHash }: { readonly targetHash: string }) {
 }
 
 function LabsSettings() {
+  const tree = useChatTree();
   const gt = useGT();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
-        <BoringSidebarRow />
-        <ThreadGroupsRow />
-        <ThreadGroupTintRow />
+        <SettingsRow
+          title={gt`Chat tree`}
+          devicePreference
+          description={gt`Show chats, side conversations and agent runs together. Drag a chat onto another to nest it. Changes stay on this device.`}
+          control={
+            <Switch
+              aria-label={gt`Chat tree`}
+              checked={tree.enabled === true}
+              onCheckedChange={(enabled) => changeTree((t) => ({ ...t, enabled }))}
+            />
+          }
+        />
+        {!tree.enabled ? (
+          <>
+            <BoringSidebarRow />
+            <ThreadGroupsRow />
+            <ThreadGroupTintRow />
+          </>
+        ) : null}
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
