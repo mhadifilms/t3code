@@ -74,6 +74,18 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Mobile cannot start a thread in a group, drag threads, or add several selected threads to a group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
+### Chat tree (beta)
+
+Turn on **Settings → Labs → Chat tree** on web or desktop to list side chats and agent runs under the thread they belong to, and to nest any other thread the same way. The tree replaces thread groups in that sidebar. The switch, the colors and the collapsed branches belong to the device. Where a thread sits is saved on its machine, so your other devices show the same tree.
+
+- **Nest a thread**: Drag it onto another thread, or choose **Move under** in its menu. **New child chat** starts one under a thread. Select several threads and choose **New parent chat** to put them under a new one. Drag a thread to **Move to top level** to take it out.
+- **What the parent sees**: Its chat shows **Child chat added** or **Child chat removed**, and its agent hears about the change with your next message. A thread nobody has written in yet is mentioned once it has a message. Moving a thread does not start a turn.
+- **Side chats**: Take a side chat out, or choose **Make separate chat** in it, and it becomes its own thread with its conversation. Send a message in it first.
+- **Subagents and workflow steps** stay under the thread that waits for their result.
+- **Ask an agent**: Agents can nest threads on their machine and take them out.
+
+Mobile shows the added and removed rows, and lists nested threads like any other.
+
 ### Group threads by project (beta)
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.

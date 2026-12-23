@@ -1,12 +1,5 @@
-import { useChatTree } from "../chatTreeState";
-import { parentGroup } from "../parentChats";
-import { useSetThreadGroups } from "../ThreadGroupDialog";
-import { newThreadId } from "~/lib/utils";
-import {
-  readThreadShell,
-  waitForThreadShell,
-  readEnvironmentThreadGroupsEnabled,
-} from "../../state/entities";
+import { hasLeftSideChat } from "@t3tools/shared/threadNesting";
+import { canNestThread, useThreadNesting } from "../useThreadNesting";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -31,7 +24,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -170,10 +163,8 @@ export default function SideThreadPane(props: {
     };
   }, [parentRef, poppedOut, threadId]);
   const shell = useQuietThreadShell(threadRef);
-  const parentShell = useQuietThreadShell(parentRef);
-  const [promoting, setPromoting] = useState(false);
-  const setGroups = useSetThreadGroups();
-  const forkChat = useAtomCommand(threadEnvironment.forkFromRun, { reportFailure: false });
+  const { nest } = useThreadNesting();
+  const [separating, setSeparating] = useState(false);
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
   );
@@ -207,7 +198,6 @@ export default function SideThreadPane(props: {
       : parentRef;
   const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
-  const treeMode = useChatTree().enabled;
   const kind = sideThreadKindOf(threadMeta) ?? "subagent";
   const isSideChat = kind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
@@ -224,46 +214,20 @@ export default function SideThreadPane(props: {
   const [stopping, setStopping] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
-  const promote = async () => {
-    if (!parentShell || !shell?.latestRun || promoting || !canOperate) return;
-    const group = parentShell.group ?? parentGroup(parentShell);
-    if (!group) return;
-    setPromoting(true);
-    try {
-      const targetThreadId = newThreadId();
-      const result = await forkChat({
-        environmentId: parentRef.environmentId,
-        input: {
-          sourceThreadId: threadId,
-          targetThreadId,
-          runId: shell.latestRun.runId,
-          title: shell.title,
-        },
-      });
-      if (result._tag === "Failure") {
-        toastManager.add({
-          type: "error",
-          title: gt`Could not create child chat`,
-          description: thrownErrorMessage(squashAtomCommandFailure(result), m),
-        });
-        return;
-      }
-      const ref = scopeThreadRef(parentRef.environmentId, targetThreadId);
-      await waitForThreadShell(ref);
-      const child = readThreadShell(ref);
-      if (!child) {
-        toastManager.add({
-          type: "warning",
-          title: gt`Chat created. Reconnect to group it from the sidebar.`,
-        });
-        return;
-      }
-      if (!parentShell.group && (await setGroups([{ thread: parentShell, group }])).length) return;
-      if ((await setGroups([{ thread: child, group }])).length === 0) props.onClose();
-    } finally {
-      setPromoting(false);
-    }
+  const makeSeparate = async () => {
+    if (shell === null) return;
+    setSeparating(true);
+    const moved = await nest([shell], null);
+    setSeparating(false);
+    if (moved) props.onOpenInMainView?.();
   };
+  // Another device or the sidebar can also make it a thread of its own, which no tab shows.
+  const separate = threadMeta !== null && hasLeftSideChat(threadMeta);
+  const closeTab = useEffectEvent(() => props.onClose());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the tab in the panel store once the server says the thread left its parent
+  useEffect(() => {
+    if (separate) closeTab();
+  }, [separate]);
   const addToChat = () => {
     if (!canAddToChat) return;
     useComposerDraftStore
@@ -406,17 +370,14 @@ export default function SideThreadPane(props: {
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
-          {canOperate &&
-          !treeMode &&
-          parentShell &&
-          readEnvironmentThreadGroupsEnabled(parentRef.environmentId) ? (
+          {shell !== null && canNestThread(shell, null) ? (
             <Button
               variant="ghost"
               size="xs"
-              disabled={promoting || !shell?.latestRun?.completedAt}
-              onClick={() => void promote()}
+              disabled={separating || shell.latestRun?.startedAt == null}
+              onClick={() => void makeSeparate()}
             >
-              <T>Fork as child</T>
+              <T>Make separate chat</T>
             </Button>
           ) : null}
           <SharedTooltipTrigger

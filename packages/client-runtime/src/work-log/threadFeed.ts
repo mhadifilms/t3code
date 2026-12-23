@@ -43,6 +43,7 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
+  latestRunningWork,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
@@ -576,6 +577,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   return (
     item.type === "fork" ||
     item.type === "thread_created" ||
+    item.type === "child_thread" ||
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
@@ -701,6 +703,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "fork":
     case "thread_created":
       return "zap";
+    case "child_thread":
+      return "message";
     case "secret_request":
       return "lock";
     case "feedback_request":
@@ -781,6 +785,10 @@ function itemSummary(
       return resolve(msg("Thread forked"));
     case "thread_created":
       return resolve(msg("Thread created"));
+    case "child_thread":
+      return item.change === "added"
+        ? resolve(msg("Child chat added"))
+        : resolve(msg("Child chat removed"));
     case "secret_request":
       return item.label;
     case "feedback_request":
@@ -861,6 +869,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "fork":
     case "thread_created":
       return item.targetThreadId;
+    case "child_thread":
+      return item.title;
     case "secret_request":
     case "link_request":
       return item.reason || null;
@@ -1716,14 +1726,16 @@ function deriveFeedFoldRetainedAssistantIds(
   return retained;
 }
 
-function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+/** A note the agent sent alongside its turn, which is never the turn's answer. */
+export function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
   return (
-    entry.type === "message" &&
-    !(
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.delivery === "async"
-    )
+    message.projectedItem?.item.type === "assistant_message" &&
+    message.projectedItem.item.delivery === "async"
   );
+}
+
+function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+  return entry.type === "message" && !isAsyncFeedMessage(entry.message);
 }
 
 function deriveThreadFeedRunFolds(
@@ -2207,10 +2219,7 @@ function zenAnswerMessageIds(
       awaitingReply = isSteerMessage(entry.message);
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
+      if (!isAsyncFeedMessage(reply)) {
         lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
         if (awaitingReply) {
           candidate = reply.id;
@@ -2406,6 +2415,7 @@ export function deriveThreadFeedPresentation(
       if (entry < start) firstEntryByRun.set(runId, entry);
     }
   }
+  const pendingSecrets: ThreadFeedEntry[] = [];
   const tailStart = result.length;
   const lastEntryByRun = new Map<RunId, number>();
 
@@ -2625,7 +2635,7 @@ export function deriveThreadFeedPresentation(
         liveFoldPlaced = true;
       }
     }
-    if (isUserMessageEntry(entry)) {
+    if (isUserMessageEntry(entry) && pendingSecrets.length === 0) {
       restarts.push({ entry: feedIndex, rowsLength: result.length });
     }
     const isActiveTailGroup =
@@ -2731,6 +2741,18 @@ export function deriveThreadFeedPresentation(
               : { ...visibleEntry, activities };
       }
       if (visibleEntry === null) continue;
+      const card =
+        visibleEntry.type === "activity-group"
+          ? visibleEntry.activities[0]?.projectedItem
+          : undefined;
+      if (
+        card?.visibility === "local" &&
+        card.item.type === "secret_request" &&
+        card.item.secretStatus === "pending"
+      ) {
+        pendingSecrets.push(visibleEntry);
+        continue;
+      }
       appendPresentedFeedEntry(
         result,
         visibleEntry,
@@ -2811,7 +2833,7 @@ export function deriveThreadFeedPresentation(
       expanded: false,
     });
   }
-  result.push(...pendingSteers);
+  result.push(...pendingSecrets, ...pendingSteers);
   // Reused rows are final: the user message after them never continues a work log.
   for (let index = tailStart; index < result.length; index += 1) {
     const row = result[index]!;
@@ -3141,9 +3163,10 @@ function appendToolGroupRows(
   locale: string | undefined,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
-  const latestActiveActivity = activities.findLast(
-    (activity) =>
-      isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+  const latestActiveActivity = latestRunningWork(activities, (activity) =>
+    isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId
+      ? activity.workEntry
+      : null,
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;

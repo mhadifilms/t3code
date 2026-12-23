@@ -9,6 +9,7 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadReference,
   sideChatContextThreadId,
   ThreadGroup,
   ThreadId,
@@ -64,6 +65,8 @@ export interface ThreadForkServiceV2Shape {
     readonly sideChat?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
+    /** The parent the fork shares with its source. */
+    readonly nestedUnder?: OrchestrationV2ThreadReference;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -103,10 +106,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           cause: forkableSourceRunStatusError(sourceRun),
         });
       }
-      // The remote parent delegated the source thread, not its forks.
+      // The remote parent delegated the source thread, and an agent launched it, not its forks.
       // Nor is a fork a step of the run its source was one of, or part of its move.
       const {
         delegatedFrom: _delegatedFrom,
+        launchedFrom: _launchedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
         movedSubagentBranches: _movedSubagentBranches,
@@ -114,12 +118,15 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        // Its parent has no row for the fork, unless the caller records one.
+        nestedUnder: _nestedUnder,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
+        ...(input.nestedUnder === undefined ? {} : { nestedUnder: input.nestedUnder }),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>

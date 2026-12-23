@@ -14,6 +14,7 @@ import {
   type ModelSelection,
   type NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadReference,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type PlanId,
@@ -98,17 +99,6 @@ export interface DeleteProjectInput extends CommandMetadata {
   readonly snapshotSequence?: number;
 }
 
-export interface CreateThreadInput extends CommandMetadata {
-  readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
-  readonly title: string;
-  readonly modelSelection: ModelSelection;
-  readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-  readonly branch: string | null;
-  readonly worktreePath: string | null;
-}
-
 export interface ThreadCommandInput extends CommandMetadata {
   readonly threadId: ThreadId;
 }
@@ -183,6 +173,31 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
   readonly expectedGroup?: ThreadGroup | null;
+}
+
+export type CreateThreadInput = ThreadCommandInput &
+  Pick<
+    Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
+    | "projectId"
+    | "title"
+    | "modelSelection"
+    | "runtimeMode"
+    | "interactionMode"
+    | "branch"
+    | "worktreePath"
+  > & { readonly creationSource?: OrchestrationV2CreationSource };
+
+export interface NestThreadInput extends ThreadCommandInput {
+  /** Null puts the thread at the top level. */
+  readonly parent: OrchestrationV2ThreadReference | null;
+}
+
+export interface SetRemoteChildThreadInput extends ThreadCommandInput {
+  readonly child: Extract<
+    OrchestrationV2Command,
+    { readonly type: "thread.remote-child.set" }
+  >["child"];
+  readonly nested: boolean;
 }
 
 interface StartThreadBootstrap {
@@ -607,25 +622,6 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
   });
 });
 
-export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
-  input: CreateThreadInput,
-) {
-  return yield* dispatch({
-    type: "thread.create",
-    commandId: yield* allocateCommandId(input),
-    createdBy: "user",
-    creationSource: input.creationSource ?? "web",
-    threadId: input.threadId,
-    projectId: input.projectId,
-    title: input.title,
-    modelSelection: input.modelSelection,
-    runtimeMode: input.runtimeMode,
-    interactionMode: input.interactionMode,
-    branch: input.branch,
-    worktreePath: input.worktreePath,
-  });
-});
-
 function simpleThreadCommand(
   type:
     | "thread.archive"
@@ -906,6 +902,50 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
   });
 });
+
+/** Creates a thread without a first message. */
+export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
+  input: CreateThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.create",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    projectId: input.projectId,
+    title: input.title,
+    modelSelection: input.modelSelection,
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+    branch: input.branch,
+    worktreePath: input.worktreePath,
+  });
+});
+
+export const nestThread = Effect.fn("EnvironmentCommands.nestThread")(function* (
+  input: NestThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.nest",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    parent: input.parent,
+  });
+});
+
+/** Tells a thread that one on another machine went under it, or left. */
+export const setRemoteChildThread = Effect.fn("EnvironmentCommands.setRemoteChildThread")(
+  function* (input: SetRemoteChildThreadInput) {
+    return yield* dispatch({
+      type: "thread.remote-child.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      child: input.child,
+      nested: input.nested,
+    });
+  },
+);
 
 // Servers without native resume dispatch command.text verbatim; newer ones clear
 // it when manualContinuationOfRunId is set.

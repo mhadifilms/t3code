@@ -772,6 +772,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             mimeType: "image/png",
             sizeBytes: 5,
           }) as const;
+        const childThreads = [{ title: "Crop fix", added: true, threadId: ThreadId.make("crop") }];
         const shared = storedFile("shared");
         const dropped = storedFile("dropped");
         const filePath = (file: typeof shared) =>
@@ -841,6 +842,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
                   nodeId: null,
                   role: "user",
                   text: `Send ${input.name} work`,
+                  context: { version: 1, records: [], childThreads },
                   attachments: input.attachments,
                   streaming: false,
                   createdBy: "user",
@@ -884,9 +886,13 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           threadId,
           runId: queuedRunId,
           text: "Send queued work without files",
+          context: { version: 1, records: [] },
           attachments: [],
         });
         yield* worker.drain();
+        // The editor never knew about the child threads, so its edit keeps them.
+        const edited = (yield* orchestrator.getThreadProjection(threadId)).messages.at(-1);
+        assert.deepEqual(edited?.context, { version: 1, records: [], childThreads });
 
         assert.isFalse(yield* fileSystem.exists(filePath(dropped)));
         assert.equal(yield* fileSystem.readFileString(filePath(shared)), "bytes");
@@ -4359,6 +4365,77 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.include(String(resume.cause), "Retry worktree setup");
       assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
     }),
+  );
+
+  it.effect("a restart during worktree setup holds the next scheduled message until Retry", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = ThreadId.make("restart-worktree");
+      const scheduledTaskId = ScheduledTaskId.make("recurring");
+      const projectId = ProjectId.make("restart-worktree-project");
+      yield* seedProject({
+        projectId,
+        title: "Task project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("first-slot"),
+        threadId,
+        projectId,
+        title: "Scheduled work",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("first-slot"),
+          scheduledTaskId,
+          text: "Run the checks",
+          attachments: [],
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      yield* recovery.recover;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("next-slot"),
+        threadId,
+        messageId: MessageId.make("next-slot"),
+        scheduledTaskId,
+        text: "Run the checks",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "auto",
+      });
+      const { thread, runs, visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(thread.worktreePath);
+      assert.isTrue(
+        visibleTurnItems.some(
+          ({ item }) => item.type === "run_interrupt_result" && item.runId === runs[0]?.id,
+        ),
+        "clients show Retry on this row",
+      );
+      assert.equal(runs[1]?.status, "queued");
+      assert.isTrue(runs[1]?.queueHeld);
+      yield* orchestrator.dispatch({
+        type: "prepared-run.retry",
+        commandId: CommandId.make("retry-setup"),
+        threadId,
+        runId: runs[0]!.id,
+      });
+      const retried = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(retried.runs[0]?.status, "preparing");
+      assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>

@@ -1,4 +1,4 @@
-import { useChatTree } from "../chatTreeState";
+import { useChatTreeEnabled } from "../chatTreeState";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -434,9 +434,10 @@ function RemoteSubagentRow(props: {
 
 /**
  * The thread on a linked environment whose agent delegated this one. It opens
- * there when this client is connected to that environment.
+ * there when this client is connected to that environment, else read-only.
  */
 function DelegatedFromRow(props: {
+  readonly childRef: ScopedThreadRef;
   readonly delegatedFrom: OrchestrationV2DelegatedFrom;
   readonly fallbackLabel: string | undefined;
   readonly anyInstanceBadge: boolean;
@@ -453,6 +454,7 @@ function DelegatedFromRow(props: {
   const [opening, setOpening] = useState(false);
   const label = environmentLabel ?? props.fallbackLabel;
   const title = parentTitle ?? delegatedFrom.title;
+  const opener = useLinkedThreadOpener(props.childRef, { ...parentRef, label: label ?? "" }, title);
   // The parent may have been deleted there since delegation, and the shell can't
   // tell a deleted parent from one this client never loaded, so ask its environment.
   const openParent = async () => {
@@ -490,10 +492,9 @@ function DelegatedFromRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={environmentLabel === null || undefined}
               onClick={() => {
-                if (environmentLabel === null) return;
-                void openParent();
+                if (opener?.mode === "linked") opener.open("main");
+                else void openParent();
               }}
             />
           }
@@ -523,11 +524,9 @@ function DelegatedFromRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environmentLabel === null
-                ? label
-                  ? gt`Delegated from ${{ label }}. Connect to it to open the parent thread.`
-                  : gt`Delegated from a linked environment. Connect to it to open the parent thread.`
-                : gt`Open parent agent on ${{ label: environmentLabel }}`
+              label
+                ? gt`Open parent agent on ${{ label }}`
+                : gt`Open parent agent on a linked environment`
             }
           />
         </TooltipPopup>
@@ -550,7 +549,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
-  const treeMode = useChatTree().enabled;
+  const treeMode = useChatTreeEnabled();
   const threadHasSubagents = useThreadHasSubagents(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
@@ -1282,6 +1281,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           {delegatedFrom === undefined ? null : (
             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
               <DelegatedFromRow
+                childRef={ref}
                 delegatedFrom={delegatedFrom}
                 fallbackLabel={currentThread?.linkOrigin?.label}
                 anyInstanceBadge={hasInstanceBadge(providerEntries)}

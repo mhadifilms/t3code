@@ -150,6 +150,7 @@ const make = Effect.gen(function* () {
             projectId: input.projectId,
             title: input.title,
             ...(input.group ? { group: input.group } : {}),
+            ...(input.nestedUnder ? { nestedUnder: input.nestedUnder } : {}),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             runtimeMode: input.runtimeMode,

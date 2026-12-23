@@ -9,6 +9,7 @@ import {
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2ThreadReference,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
@@ -18,6 +19,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { parentOf } from "@t3tools/shared/threadNesting";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -148,7 +150,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, but must not silently lose the branches.
+// An older peer can omit where the thread is filed, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -861,7 +863,12 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+      const importWith = (
+        args: typeof importArgs & {
+          readonly group?: ThreadGroup;
+          readonly nestedUnder?: OrchestrationV2ThreadReference;
+        },
+      ) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -870,16 +877,38 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const group = thread.group;
-      const sendImport = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      const parent = parentOf(thread);
+      const parentHost = parent?.environmentId ?? hereId;
+      const placed = {
+        ...importArgs,
+        ...(thread.group ? { group: thread.group } : {}),
+        ...(parent === null
+          ? {}
+          : {
+              nestedUnder: {
+                threadId: parent.threadId,
+                // A parent already on that machine is beside the thread once it lands.
+                ...(parentHost === handoff.environmentId ? {} : { environmentId: parentHost }),
+              },
+            }),
+      };
+      const sendImport = importWith(placed).pipe(
+        Effect.catchIf(
+          (error) =>
+            (refusesArgument(error, "group") || refusesArgument(error, "nestedUnder")) &&
+            !refusesArgument(error, "subagentBranches"),
+          (error) => {
+            const { group, nestedUnder, ...args } = placed;
+            return importWith({
+              ...args,
+              ...(group === undefined || refusesArgument(error, "group") ? {} : { group }),
+              ...(nestedUnder === undefined || refusesArgument(error, "nestedUnder")
+                ? {}
+                : { nestedUnder }),
+            });
+          },
+        ),
+      );
       // Older importers treated a failed shell lookup as absence. Their workspace
       // refusals need an independent read of this exact move before releasing the source.
       const importThere = sendImport.pipe(

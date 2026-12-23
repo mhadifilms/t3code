@@ -48,6 +48,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -892,6 +893,16 @@ type SidebarThreadRowProps = {
   activeGroup?: boolean | undefined;
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
+  /** Chat tree rows: how many chats sit directly under this one. Undefined outside the tree. */
+  treeChildCount?: number | undefined;
+  treeCollapsed?: boolean | undefined;
+  /** Children are listed below, so their connector starts under this row's chevron. */
+  treeConnects?: boolean | undefined;
+  /** The most urgent status a closed branch hides, shown in place of the count. */
+  treeStatus?: ThreadListStatus | undefined;
+  treeStatusUnread?: boolean | undefined;
+  treeStatusGoal?: boolean | undefined;
+  onTreeToggle?: ((threadKey: string) => void) | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1892,6 +1903,58 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const inTree = outline && props.treeChildCount !== undefined;
+    const hasBranch = inTree && props.treeChildCount !== 0;
+    const treeToggle =
+      hasBranch && props.onTreeToggle ? (
+        // Centered on the line its children hang from, beside the title like a group's chevron.
+        <button
+          type="button"
+          data-sidebar-toggle
+          aria-expanded={!props.treeCollapsed}
+          aria-label={props.treeCollapsed ? gt`Show child chats` : gt`Hide child chats`}
+          className="absolute start-0.5 top-2 z-10 flex size-5 cursor-pointer items-center justify-center rounded-sm text-icon-muted outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onTreeToggle?.(threadKey);
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 transition-transform motion-reduce:transition-none",
+              props.treeCollapsed && "-rotate-90",
+            )}
+          />
+        </button>
+      ) : null;
+    const hiddenStatus =
+      hasBranch && props.treeStatus !== undefined
+        ? resolveThreadStatusPresentation(gt, {
+            status: props.treeStatus,
+            goal: props.treeStatusGoal === true,
+            unread: props.treeStatusUnread === true,
+            woke: false,
+          })
+        : null;
+    const treeCount = hasBranch ? (
+      <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-secondary-label tabular-nums">
+        {hiddenStatus ? (
+          <>
+            <TopStatusIcon
+              icon={hiddenStatus.icon}
+              className={
+                hiddenStatus.icon === "waiting" ? "text-info-foreground" : hiddenStatus.className
+              }
+            />
+            <span className="sr-only">{hiddenStatus.label}</span>
+          </>
+        ) : null}
+        {props.treeChildCount}
+      </span>
+    ) : null;
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -1967,8 +2030,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
-                // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                // Lines titles up with the folder name, past its chevron and icon. Tree rows all
+                // leave room for a chevron, so titles at one depth line up.
+                inTree ? "ps-6" : outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1980,6 +2044,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           }
         >
+          {treeToggle}
+          {hasBranch && props.treeConnects ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute start-3 top-7 bottom-0 border-s border-sidebar-foreground opacity-20"
+            />
+          ) : null}
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder || !shows("projectIcon") ? null : (
@@ -2010,6 +2081,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
+            {treeCount}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -2024,8 +2096,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : (
               <span
                 className={cn(
-                  "relative ml-auto flex h-6 shrink-0 items-center justify-end",
-                  !outline && "min-w-8",
+                  "relative flex h-6 shrink-0 items-center justify-end",
+                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2376,12 +2448,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   scrollIntoView: boolean;
   isRouteActive: boolean;
   resultId: string;
+  resultIndex: number;
   searchMatch: EnvironmentThreadSearchMatch | null;
   searchQuery: string;
   /** The query `searchMatch` was found for, which lags `searchQuery` while a search runs. */
   searchMatchQuery?: string;
-  onHighlight: () => void;
-  onSelect: () => void;
+  onHighlight: (resultIndex: number) => void;
+  onSelect: (thread: SidebarThreadSummary) => void;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -2501,7 +2574,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
             {...dragListeners}
-            onMouseMove={props.onHighlight}
+            onMouseMove={() => props.onHighlight(props.resultIndex)}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
             // the results close, and its recovery scrolls the list away from the opened thread.
             // dnd-kit ignores a prevented press, so the drag listener runs first.
@@ -2509,7 +2582,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               dragListeners?.onPointerDown?.(event);
               event.preventDefault();
             }}
-            onClick={props.onSelect}
+            onClick={() => props.onSelect(props.thread)}
             onContextMenu={(event) => {
               event.preventDefault();
               props.onContextMenu(

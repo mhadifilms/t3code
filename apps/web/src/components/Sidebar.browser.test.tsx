@@ -1,3 +1,5 @@
+import { changeTree, chatKey } from "./chatTreeState";
+import { canNestThread, useThreadNesting } from "./useThreadNesting";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -75,6 +77,7 @@ vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
+vi.mock("./useThreadNesting", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
@@ -701,6 +704,66 @@ describe("sidebar render isolation", () => {
       input: { threadId: settledThread.id },
     });
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+  });
+
+  it("only re-renders the search results whose highlight changes", async () => {
+    // Keep visibility subscriptions fixed while counting highlight-driven renders.
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using _timers = fakeTimers();
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "Threa");
+    const results = screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(results).toHaveLength(6);
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    // The message search debounce renders the sidebar once; polling assertions advance fake
+    // timers, so finish it before counting.
+    vi.advanceTimersByTime(1_000);
+    const untouched = new Set(threads.slice(4).map((thread) => thread.id));
+    const rendersOfUntouched = () =>
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length;
+
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    // The first move renders the sidebar once, to lock the message order.
+    vi.mocked(useQuietThreadShells).mockClear();
+    await userEvent.hover(results.nth(2));
+    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
+    expect(
+      rendersOfUntouched(),
+      "redundant search result renders while the highlight moved between other rows",
+    ).toBe(0);
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
+    expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
+      0,
+    );
+
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.fill(search, "Thread");
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    expect(rendersOfUntouched(), "redundant search result renders while typing").toBe(0);
   });
 });
 
@@ -1598,37 +1661,6 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
-  it("shows a parent once and collapses only its children", async () => {
-    const proj = project("family");
-    const group = { id: "main_parent_1234567890123456", name: "Parent" };
-    vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(
-      ["parent", "child"].map((id) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          projectId: proj.id,
-          id: ThreadId.make(id),
-          title: id,
-          group,
-        }),
-      ),
-    );
-    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    const parent = () => screen.container.querySelector<HTMLButtonElement>("[data-parent-chat]");
-    const rows = () => screen.container.querySelectorAll("[data-thread-item]");
-    await expect.poll(() => parent()?.textContent).toContain("parent");
-    expect(rows()).toHaveLength(1);
-    await userEvent.click(screen.getByRole("button", { name: "Hide child chats" }));
-    expect(rows()).toHaveLength(0);
-    await userEvent.click(screen.getByRole("button", { name: "Show child chats" }));
-    expect(rows()).toHaveLength(1);
-  });
-
   // regression: #62559 grouped rows drew the project icon after the layout hid it
   it("hides the project icon on a grouped row when the layout hides it", async () => {
     const previousSettings = getClientSettings();
@@ -1736,4 +1768,97 @@ describe("sidebar thread project name", () => {
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
   });
+});
+
+it("renders chat tree children with native sidebar rows and nests a dropped chat", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const activeProject = project("active");
+  const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
+  const routeThreadRef: ScopedThreadRef = {
+    environmentId: activeProject.environmentId,
+    threadId: threads[0]!.id,
+  };
+  vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: {
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+    },
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef,
+  });
+
+  const parent = threads[1]!,
+    child = threads[2]!;
+  // A long title must truncate at every depth, not push its row past the sidebar.
+  threads[2] = {
+    ...child,
+    title: "Thread 2 has a title far too long to fit a narrow sidebar row",
+    nestedUnder: { threadId: parent.id },
+  };
+  const nest = vi.fn().mockResolvedValue(true);
+  vi.mocked(canNestThread).mockReturnValue(true);
+  vi.mocked(useThreadNesting).mockReturnValue({ nest, create: vi.fn() });
+  stack.defer(() => {
+    vi.mocked(canNestThread).mockReset();
+    vi.mocked(useThreadNesting).mockReset();
+  });
+  changeTree(() => ({ enabled: true }));
+  stack.defer(() => changeTree(() => ({})));
+  await using screen = await render(
+    <SidebarProvider>
+      <div className="flex w-64 flex-col">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
+  const line = (thread: EnvironmentThreadShell) =>
+    screen.container
+      .querySelector('[data-thread-item="' + CSS.escape(chatKey(thread)) + '"]')!
+      .closest('[data-testid="chat-tree-line"]')!;
+  const dataTransfer = new DataTransfer();
+  for (const [node, type] of [
+    [threads[3]!, "dragstart"],
+    [parent, "dragover"],
+    [parent, "drop"],
+  ] as const) {
+    await act(() => {
+      line(node).dispatchEvent(
+        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }),
+      );
+    });
+  }
+  expect(nest).toHaveBeenCalledExactlyOnceWith([threads[3]], threads[1]);
+  const childList = () => line(child).closest('[data-testid="chat-tree-children"]');
+  expect(childList()?.parentElement).toBe(line(parent).parentElement);
+  const row = (thread: EnvironmentThreadShell) =>
+    line(thread).querySelector('[data-testid="sidebar-row-outline"]')!.getBoundingClientRect();
+  expect(row(child).left - row(parent).left).toBeGreaterThanOrEqual(16);
+  expect(row(child).right).toBeCloseTo(row(parent).right, 0);
+  expect(row(child).right).toBeLessThanOrEqual(256);
+  expect(line(parent).getBoundingClientRect().height).toEqual(
+    line(child).getBoundingClientRect().height,
+  );
+  // The line children hang from falls from the middle of the parent's chevron.
+  const chevron = line(parent).querySelector("button[data-sidebar-toggle]")!;
+  const box = chevron.getBoundingClientRect();
+  const rail = line(child).querySelector("li > span[aria-hidden]")!.getBoundingClientRect();
+  expect(Math.abs(box.left + box.width / 2 - rail.left)).toBeLessThanOrEqual(1);
+  expect(screen.container.textContent).not.toContain("Dismiss");
+  await screen.getByRole("button", { name: "Hide child chats", exact: true }).click();
+  expect(childList()?.getAttribute("aria-hidden")).toBe("true");
+  await screen.getByRole("button", { name: "Show child chats", exact: true }).click();
+  expect(childList()?.getAttribute("aria-hidden")).toBe("false");
 });

@@ -1,7 +1,9 @@
 import * as DateTime from "effect/DateTime";
 
+import { leftSideChatLineage } from "@t3tools/shared/threadNesting";
 import type {
   DeleteThreadInput,
+  NestThreadInput,
   PinThreadInput,
   ReorderActiveThreadInput,
   ReorderPinnedThreadInput,
@@ -132,6 +134,17 @@ export const markUnread: ThreadShellUpdate = (thread, now) =>
 export const setGroup =
   (input: Pick<SetThreadGroupInput, "group">): ThreadShellUpdate =>
   (thread) => ({ ...thread, group: input.group });
+
+// As the server does it: a side chat that leaves its thread becomes one of its own.
+export const nest =
+  (input: Pick<NestThreadInput, "parent">): ThreadShellUpdate =>
+  (thread) => ({
+    ...thread,
+    nestedUnder: input.parent,
+    ...(thread.lineage.sideChat === true && thread.lineage.parentThreadId !== null
+      ? { lineage: leftSideChatLineage(thread.lineage, thread.lineage.parentThreadId) }
+      : {}),
+  });
 
 // Lists leave archived rows out. Until accepted, a thread with tasks at work stays: the server
 // refuses it.

@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import { formatThreadNews } from "@t3tools/shared/composerContextReferences";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
@@ -168,10 +169,18 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         },
       } as const;
       const removed = { ...response, contextId: ComposerContextId.make("removed") };
+      const childThreads = [{ title: "Crop fix", added: true, threadId: ThreadId.make("crop") }];
       const items = [
         importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
         answer,
-        { ...reply, context: { version: 1, records: [response, removed] } as const },
+        {
+          ...reply,
+          context: {
+            version: 1,
+            records: [response, removed],
+            childThreads,
+          } as const,
+        },
       ];
       const handoff = yield* service.prepareProviderHandoff({
         threadId: ThreadId.make("thread:legacy-context"),
@@ -203,7 +212,8 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         "Write a plan",
         replyText,
         reply.text +
-          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]\n' +
+          formatThreadNews({ childThreads }).join("\n"),
       ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
@@ -415,7 +425,7 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     };
     const items = yield* ContextHandoffService.readInheritedHandoffItems(
       {
-        getHandoffItems: () => Effect.succeed([]),
+        getBoundedHandoffItems: () => Effect.succeed([]),
         getForkSourceRunIds: () => Effect.succeed([]),
         getThreadRecords: (missing) =>
           Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId: missing })),
@@ -520,7 +530,7 @@ const readClearFork = Effect.fn(function* (
       Effect.succeed(
         threadId === clearSourceId ? [clearAncestorRunId] : sourceRuns.map((run) => run.id),
       ),
-    getHandoffItems: (threadId: ThreadId) =>
+    getBoundedHandoffItems: (threadId: ThreadId) =>
       Effect.succeed(
         threadId === clearAncestorId
           ? [clearUserItem("anc", clearAncestorId, clearAncestorRunId, "ancestor history", 1)]
@@ -547,7 +557,7 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => (item.type === "user_message" ? item.text : ""));
+  return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
 });
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>

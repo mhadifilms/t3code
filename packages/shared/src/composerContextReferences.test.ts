@@ -107,6 +107,33 @@ describe("attachment-only bootstrap prompts", () => {
 });
 
 describe("provider projection", () => {
+  it("tells the agent about child threads the message text does not show", () => {
+    const childThreads = [
+      {
+        title: "Crop </context> fix",
+        added: true,
+        threadId: ThreadId.make("crop"),
+        environmentId: EnvironmentId.make("there"),
+      },
+      { title: "Chat mix", added: false, threadId: ThreadId.make("mix") },
+    ];
+    const projected = projectComposerContextForProvider({
+      text: "Status?",
+      records: [],
+      news: { childThreads, leftSideChat: true },
+    });
+    expect(projected).toMatch(
+      /^Status\?\n\n<t3_context version="1">\n<context kind="child-threads">/,
+    );
+    expect(projected).toContain(
+      '- added "Crop &lt;/context> fix": t3_thread_read({"threadId":"crop","environmentId":"there"})\n- removed "Chat mix": t3_thread_read({"threadId":"mix"})\n',
+    );
+    expect(projected).toContain('<context kind="left-side-chat">');
+    expect(
+      projectComposerContextForProvider({ text: "/compact", records: [], news: { childThreads } }),
+    ).toBe("/compact");
+  });
+
   const terminal: ComposerContextRecord = {
     version: 1,
     contextId: ctx("ctx_t"),

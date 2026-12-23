@@ -34,6 +34,10 @@ export function installSidebarTree(root: HTMLElement) {
       : null;
   };
 
+  // A chat with child chats opens on click, so its chevron folds the branch.
+  const branchToggle = (row: HTMLElement) =>
+    row.querySelector<HTMLElement>("[data-sidebar-toggle]");
+
   const focusRow = (row: HTMLElement) => {
     // Revealing before focusing also materializes content-visibility:auto descendants.
     row.scrollIntoView({ block: "nearest" });
@@ -124,6 +128,8 @@ export function installSidebarTree(root: HTMLElement) {
         break;
       case "ArrowRight":
         if (row.getAttribute("aria-expanded") === "false") row.click();
+        else if (branchToggle(row)?.getAttribute("aria-expanded") === "false")
+          branchToggle(row)?.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarParent === row.dataset.sidebarRow,
@@ -131,6 +137,8 @@ export function installSidebarTree(root: HTMLElement) {
         break;
       case "ArrowLeft":
         if (row.getAttribute("aria-expanded") === "true") row.click();
+        else if (branchToggle(row)?.getAttribute("aria-expanded") === "true")
+          branchToggle(row)?.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarRow === row.dataset.sidebarParent,

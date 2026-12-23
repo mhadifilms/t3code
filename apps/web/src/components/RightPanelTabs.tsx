@@ -1,4 +1,4 @@
-import { useChatTree } from "./chatTreeState";
+import { useChatTreeEnabled } from "./chatTreeState";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -395,7 +395,7 @@ function RightPanelEmptyState(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const treeMode = useChatTree().enabled;
+  const treeMode = useChatTreeEnabled();
   const [highlight, setHighlight] = useState(-1);
 
   const actions = [
@@ -1296,7 +1296,7 @@ function RightPanelTab(
 }
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
-  const treeMode = useChatTree().enabled;
+  const treeMode = useChatTreeEnabled();
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
