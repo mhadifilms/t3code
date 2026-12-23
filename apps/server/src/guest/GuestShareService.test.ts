@@ -202,6 +202,12 @@ it.effect("spends an invite once and ends the guest stream when the owner stops 
   }).pipe(Effect.provide(layerTest)),
 );
 
+const ownerContext = {
+  version: 1,
+  records: [],
+  childThreads: [{ title: "Private plans", added: true }],
+} as const;
+
 it.effect("streams the owner's thread events after the share and a snapshot", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;
@@ -213,6 +219,7 @@ it.effect("streams the owner's thread events after the share and a snapshot", ()
       threadId,
       messageId: MessageId.make("message:owner"),
       text: "Fix the login bug",
+      context: ownerContext,
       attachments: [],
       dispatchMode: { type: "defer_start" },
       createdBy: "user",
@@ -225,6 +232,7 @@ it.effect("streams the owner's thread events after the share and a snapshot", ()
     });
     const received = Array.from(yield* Stream.runCollect(events));
     assert.equal(received.at(-1)?.type, "ended");
+    assert.notInclude(JSON.stringify(received), "Private plans");
     const turnItems = received.flatMap((event) =>
       event.type === "thread" &&
       event.item.kind === "event" &&
@@ -249,6 +257,7 @@ it.effect("starts a stream with the runs and items already in the thread", () =>
       threadId,
       messageId: MessageId.make("message:before"),
       text: "Fix the login bug",
+      context: ownerContext,
       attachments: [],
       dispatchMode: { type: "defer_start" },
       createdBy: "user",
@@ -262,6 +271,7 @@ it.effect("starts a stream with the runs and items already in the thread", () =>
       return assert.fail("Expected the thread snapshot second.");
     }
     assert.equal(snapshot.item.projection.runs.length, 1);
+    assert.notInclude(JSON.stringify(snapshot), "Private plans");
     assert.include(
       snapshot.item.projection.visibleTurnItems.map((row) => row.item.type),
       "user_message",

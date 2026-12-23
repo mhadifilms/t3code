@@ -327,10 +327,21 @@ export const GuestMessageAttribution = Schema.Struct({
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+/** A chat the user moved under, or out from under, the one this message goes to. */
+export const ChildThreadChange = Schema.Struct({
+  title: ContextLabel,
+  added: Schema.Boolean,
+  /** Set only when the agent can read that chat. */
+  ref: Schema.optional(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+});
+export type ChildThreadChange = typeof ChildThreadChange.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
+  /** Told to the agent beside the message and never shown in the chat: the sidebar shows the tree. */
+  childThreads: Schema.optional(Schema.Array(ChildThreadChange).check(Schema.isMaxLength(50))),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

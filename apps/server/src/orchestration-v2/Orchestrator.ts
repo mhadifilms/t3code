@@ -14843,6 +14843,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
+    // Editors resend only the records they know, so what the message told the agent stays.
+    const childThreads = queuedMessage.context?.childThreads;
+    const editedContext =
+      command.context === undefined
+        ? {}
+        : { context: { ...command.context, ...(childThreads ? { childThreads } : {}) } };
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
@@ -14857,7 +14863,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...editedContext,
         updatedAt: now,
       }),
     });
@@ -14873,7 +14879,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...editedContext,
           updatedAt: now,
         }),
       });

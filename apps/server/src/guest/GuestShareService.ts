@@ -11,6 +11,7 @@ import {
   type GuestRedeemRequest,
   type GuestStreamEvent,
   type GuestSubmitRequest,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2DomainEvent,
@@ -241,15 +242,27 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
+/** A guest never gets the names of the owner's other chats; the chat does not show them either. */
+const withoutChildThreads = <
+  Message extends { readonly context?: OrchestrationMessageContext | undefined },
+>(
+  message: Message,
+): Message => {
+  if (message.context?.childThreads === undefined) return message;
+  const { childThreads: _childThreads, ...context } = message.context;
+  return { ...message, context };
+};
+
 /** A guest sees that a file changed, never the text of the change, whatever its status. */
-const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+const withoutOwnerDetails = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  if (item.type === "user_message") return withoutChildThreads(item);
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
+const rowWithoutOwnerDetails = <Row extends { readonly item: OrchestrationV2TurnItem }>(
   row: Row,
-): Row => ({ ...row, item: withoutFileText(row.item) });
+): Row => ({ ...row, item: withoutOwnerDetails(row.item) });
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -640,8 +653,15 @@ const make = Effect.gen(function* () {
         Stream.map((item) => {
           if (endsShare(item.event)) return item;
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
+          if (item.event.type === "message.updated") {
+            const payload = withoutChildThreads(item.event.payload);
+            return { ...item, event: { ...item.event, payload } };
+          }
           return item.event.type === "turn-item.updated"
-            ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
+            ? {
+                ...item,
+                event: { ...item.event, payload: withoutOwnerDetails(item.event.payload) },
+              }
             : item;
         }),
         // A failed read closes the response without `ended`: the browser reconnects, and
@@ -655,8 +675,9 @@ const make = Effect.gen(function* () {
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        messages: snapshot.projection.messages.map(withoutChildThreads),
+        turnItems: snapshot.projection.turnItems.map(withoutOwnerDetails),
+        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutOwnerDetails),
       }),
       pruneOffWindowMessages,
     });
@@ -786,7 +807,7 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    const detail = projectTurnItemForDetail(withoutFileText(item));
+    const detail = projectTurnItemForDetail(withoutOwnerDetails(item));
     observe?.("guestDetail", [detail]);
     return { item: detail };
   });
@@ -805,7 +826,7 @@ const make = Effect.gen(function* () {
       page.items.map((row) => row.item),
     );
     observe?.("guestHistory", page.items);
-    const stripped = { ...page, items: page.items.map(rowWithoutFileText) };
+    const stripped = { ...page, items: page.items.map(rowWithoutOwnerDetails) };
     return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
   });
 

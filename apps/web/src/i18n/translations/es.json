@@ -5499,8 +5499,6 @@
   "9148aa99d92e4736": "No se pudo revertir el estado del hilo.",
   "c1432981b7df3abf": ["El proveedor de ", ["model"], " no está disponible."],
   "bce2fc5cb332bb18": ["No se pudo subir el adjunto '", ["name"], "'."],
-  "92e47b867a186b9b": "Chats secundarios añadidos:",
-  "4519397f3cf4630d": "Chats secundarios quitados:",
   "bb01141792e41958": "No se pudo cargar la respuesta citada",
   "cc6576da11011395": "Carga los turnos anteriores y vuelve a hacer clic en la cita. Tu cita guardada no cambia.",
   "19eaab0f8c742cb5": "La respuesta citada no está disponible",

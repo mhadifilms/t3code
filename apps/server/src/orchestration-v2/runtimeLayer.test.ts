@@ -772,6 +772,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             mimeType: "image/png",
             sizeBytes: 5,
           }) as const;
+        const childThreads = [{ title: "Crop fix", added: true }];
         const shared = storedFile("shared");
         const dropped = storedFile("dropped");
         const filePath = (file: typeof shared) =>
@@ -841,6 +842,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
                   nodeId: null,
                   role: "user",
                   text: `Send ${input.name} work`,
+                  context: { version: 1, records: [], childThreads },
                   attachments: input.attachments,
                   streaming: false,
                   createdBy: "user",
@@ -884,9 +886,13 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           threadId,
           runId: queuedRunId,
           text: "Send queued work without files",
+          context: { version: 1, records: [] },
           attachments: [],
         });
         yield* worker.drain();
+        // The editor never knew about the child threads, so its edit keeps them.
+        const edited = (yield* orchestrator.getThreadProjection(threadId)).messages.at(-1);
+        assert.deepEqual(edited?.context, { version: 1, records: [], childThreads });
 
         assert.isFalse(yield* fileSystem.exists(filePath(dropped)));
         assert.equal(yield* fileSystem.readFileString(filePath(shared)), "bytes");

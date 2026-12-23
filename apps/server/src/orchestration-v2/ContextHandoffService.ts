@@ -29,7 +29,10 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatChildThreadChanges,
+} from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
@@ -450,6 +453,14 @@ function escapeHandoffJson(value: Record<string, string>): string {
 }
 
 function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  const referenced = withReferencedSources(item);
+  if (referenced.type !== "user_message" || !referenced.context?.childThreads?.length)
+    return referenced;
+  const note = formatChildThreadChanges(referenced.context.childThreads);
+  return { ...referenced, text: `${referenced.text}\n${note}` };
+}
+
+function withReferencedSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (
     item.type !== "user_message" ||
     !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")

@@ -5260,8 +5260,6 @@
   "9148aa99d92e4736": "Det gick inte att återställa trådens tillstånd.",
   "c1432981b7df3abf": ["Leverantören för ", ["model"], " är inte tillgänglig."],
   "bce2fc5cb332bb18": ["Bilagan '", ["name"], "' kunde inte laddas upp."],
-  "92e47b867a186b9b": "Tillagda underchattar:",
-  "4519397f3cf4630d": "Borttagna underchattar:",
   "bb01141792e41958": "Kunde inte läsa in det citerade svaret",
   "cc6576da11011395": "Läs in tidigare omgångar och klicka sedan på citatet för att försöka igen. Ditt sparade citat är oförändrat.",
   "19eaab0f8c742cb5": "Det citerade svaret är inte tillgängligt",

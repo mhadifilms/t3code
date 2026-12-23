@@ -4999,8 +4999,6 @@
   "9148aa99d92e4736": "Failed to revert thread state.",
   "c1432981b7df3abf": ["Provider for ", ["model"], " is unavailable."],
   "bce2fc5cb332bb18": ["Attachment '", ["name"], "' failed to upload."],
-  "92e47b867a186b9b": "Added child chats:",
-  "4519397f3cf4630d": "Removed child chats:",
   "bb01141792e41958": "Could not load the cited response",
   "cc6576da11011395": "Load earlier turns, then click the citation to try again. Your saved quote is unchanged.",
   "19eaab0f8c742cb5": "The cited response is unavailable",

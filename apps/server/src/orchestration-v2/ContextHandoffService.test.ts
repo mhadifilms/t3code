@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import { formatChildThreadChanges } from "@t3tools/shared/composerContextReferences";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
@@ -171,7 +172,14 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       const items = [
         importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
         answer,
-        { ...reply, context: { version: 1, records: [response, removed] } as const },
+        {
+          ...reply,
+          context: {
+            version: 1,
+            records: [response, removed],
+            childThreads: [{ title: "Crop fix", added: true }],
+          } as const,
+        },
       ];
       const handoff = yield* service.prepareProviderHandoff({
         threadId: ThreadId.make("thread:legacy-context"),
@@ -203,7 +211,8 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         "Write a plan",
         replyText,
         reply.text +
-          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]\n' +
+          formatChildThreadChanges([{ title: "Crop fix", added: true }]),
       ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
