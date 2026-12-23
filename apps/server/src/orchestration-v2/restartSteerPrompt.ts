@@ -61,7 +61,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           projectComposerContextForProvider({
             text: part.text,
             records: part.context?.records ?? [],
-            childThreads: part.context?.childThreads,
+            news: part.context,
           }),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"

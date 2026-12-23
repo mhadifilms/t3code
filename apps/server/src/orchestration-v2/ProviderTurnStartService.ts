@@ -12,6 +12,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
+  sideChatContextThreadId,
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
@@ -1155,7 +1156,7 @@ export const layer: Layer.Layer<
                     slashCommandMessageIds.has(source.userMessageId))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
-        projection.thread.lineage.sideChat === true &&
+        sideChatContextThreadId(projection.thread.lineage) !== null &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>

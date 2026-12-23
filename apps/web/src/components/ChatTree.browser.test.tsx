@@ -1,15 +1,22 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { ThreadId } from "@t3tools/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
 import { ChatTree } from "./ChatTree";
-import { buildChatTree, changeTree, chatKey, useChatTree } from "./chatTreeState";
+import { buildChatTree, changeTree, useChatTree } from "./chatTreeState";
 
-it("opens a child, moves it to the top level by dragging, and adds no controls of its own", async () => {
+it("opens a child, moves it by dragging, and leaves one that cannot move", async () => {
   const parent = makeThreadFixture({ title: "Release" });
   const child = makeThreadFixture({
     id: ThreadId.make("child"),
     title: "Timing",
+    nestedUnder: { threadId: parent.id },
+  });
+  const run = makeThreadFixture({
+    id: ThreadId.make("run"),
+    title: "Review",
     lineage: {
       rootThreadId: parent.id,
       parentThreadId: parent.id,
@@ -18,10 +25,14 @@ it("opens a child, moves it to the top level by dragging, and adds no controls o
   });
   const open = vi.fn();
   function Harness() {
+    const [moved, setMoved] = useState<EnvironmentThreadShell>(child);
     const tree = buildChatTree({
       tree: useChatTree(),
-      listed: [[parent, "active"]],
-      nested: [child],
+      listed: [
+        [parent, "active"],
+        [moved, "active"],
+      ],
+      nested: [run],
       active: null,
     });
     return (
@@ -30,10 +41,14 @@ it("opens a child, moves it to the top level by dragging, and adds no controls o
           tree={tree}
           roots={tree.roots.main}
           acceptsTopLevel
+          canNest={(chat) => chat.id !== run.id}
+          onNest={(chat, target) =>
+            setMoved({ ...chat, nestedUnder: target && { threadId: target.id } })
+          }
           renderRow={(chat, _section, row) => (
             <li>
               <button onClick={() => open(chat)}>
-                {chat.title} {row.childCount} {row.parent ? "nested" : "root"}
+                {chat.title} {row.parent ? "nested" : "root"}
               </button>
             </li>
           )}
@@ -45,7 +60,7 @@ it("opens a child, moves it to the top level by dragging, and adds no controls o
   try {
     await using screen = await render(<Harness />);
     const button = (name: string) => screen.getByRole("button", { name, exact: true });
-    await button("Timing 0 nested").click();
+    await button("Timing nested").click();
     expect(open).toHaveBeenCalledWith(child);
 
     const dataTransfer = new DataTransfer();
@@ -56,16 +71,14 @@ it("opens a child, moves it to the top level by dragging, and adds no controls o
             new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }),
           ),
       );
+    await fire(button("Review nested").element(), "dragstart");
     expect(screen.container.textContent).not.toContain("Move to top level");
-    await fire(button("Timing 0 nested").element(), "dragstart");
+    await fire(button("Review nested").element(), "dragend");
+
+    await fire(button("Timing nested").element(), "dragstart");
     await fire(screen.getByText("Move to top level").element().parentElement!, "drop");
-    await expect.element(button("Timing 0 root")).toBeInTheDocument();
-    await expect.element(button("Release 0 root")).toBeInTheDocument();
-    // The parent's agent hears of the change with its next message, not through the list.
-    expect(screen.container.querySelectorAll("button")).toHaveLength(2);
-    expect(JSON.parse(localStorage.getItem("t3.labs.chatTree.v1")!).notices).toEqual({
-      [chatKey(parent)]: [{ child: chatKey(child), added: false }],
-    });
+    await expect.element(button("Timing root")).toBeInTheDocument();
+    await expect.element(button("Release root")).toBeInTheDocument();
   } finally {
     changeTree(() => ({}));
   }

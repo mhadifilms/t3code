@@ -50,7 +50,7 @@ export function LabsSettingsPanel() {
         <SettingsRow
           title={gt`Chat tree`}
           devicePreference
-          description={gt`Show chats, side conversations and agent runs together. Drag a chat onto another to nest it. Changes stay on this device.`}
+          description={gt`Show chats, side conversations and agent runs together. Drag a chat onto another to nest it. Its agent hears about chats added or taken out.`}
           control={
             <Switch
               aria-label={gt`Chat tree`}

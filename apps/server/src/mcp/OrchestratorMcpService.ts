@@ -1126,6 +1126,7 @@ function listItemFromShell(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(shell.nestedUnder ? { nestedUnder: shell.nestedUnder } : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
     parentThreadId: shell.lineage.parentThreadId,
@@ -1233,6 +1234,7 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(shell.nestedUnder ? { nestedUnder: shell.nestedUnder } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
@@ -1370,6 +1372,12 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return `Forked to thread ${item.targetThreadId}.`;
     case "thread_created":
       return `Created thread ${item.targetThreadId} with ${item.targetProviderInstanceId} (${item.targetModel}).`;
+    case "child_thread": {
+      const child = `Thread ${item.child.threadId}${item.child.environmentId === undefined ? "" : ` on environment ${item.child.environmentId}`}`;
+      return item.change === "added"
+        ? `${child} was put under this thread.`
+        : `${child} was taken out from under this thread.`;
+    }
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
     case "feedback_request":

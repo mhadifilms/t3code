@@ -31,9 +31,10 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   collectComposerContextReferences,
-  formatChildThreadChanges,
+  formatThreadNews,
 } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { hasLeftSideChat } from "@t3tools/shared/threadNesting";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
   HandoffHistoryItem,
@@ -210,6 +211,21 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
   },
 );
 
+/** The run `thread` was forked from. One that left its side chat keeps it only in its transfer. */
+const forkPoint = Effect.fnUntraced(function* (
+  projectionStore: ForkHistoryStore,
+  thread: OrchestrationV2AppThread,
+) {
+  if (thread.forkedFrom?.type === "run") return thread.forkedFrom;
+  if (!hasLeftSideChat(thread)) return undefined;
+  const { contextTransfers } = yield* projectionStore.getThreadRecords(thread.id, [
+    "contextTransfers",
+  ]);
+  return contextTransfers.find(
+    (transfer) => transfer.type === "fork" && transfer.targetThreadId === thread.id,
+  )?.sourcePoint;
+});
+
 /** History `thread` inherited from its fork ancestors, oldest first. */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
@@ -217,8 +233,9 @@ export const readInheritedHandoffItems = Effect.fn(
   const segments: Array<ReadonlyArray<HandoffHistoryItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
-  while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
-    const { threadId, runId } = current.forkedFrom;
+  while (true) {
+    const { threadId, runId } = (yield* forkPoint(projectionStore, current)) ?? {};
+    if (threadId === undefined || runId === undefined || seen.has(threadId)) break;
     seen.add(threadId);
     const source = yield* projectionStore
       .getThreadRecords(threadId, ["runs", "attempts"], {
@@ -454,10 +471,11 @@ function escapeHandoffJson(value: Record<string, string>): string {
 
 function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   const referenced = withReferencedSources(item);
-  if (referenced.type !== "user_message" || !referenced.context?.childThreads?.length)
-    return referenced;
-  const note = formatChildThreadChanges(referenced.context.childThreads);
-  return { ...referenced, text: `${referenced.text}\n${note}` };
+  if (referenced.type !== "user_message") return referenced;
+  const news = formatThreadNews(referenced.context);
+  return news.length === 0
+    ? referenced
+    : { ...referenced, text: [referenced.text, ...news].join("\n") };
 }
 
 function withReferencedSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {

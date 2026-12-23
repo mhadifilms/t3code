@@ -9,7 +9,6 @@ import {
   canMove,
   chatColor,
   type ChatSection,
-  setChatParent,
   useChatTree,
 } from "./chatTreeState";
 import { resolveHeadingStatus } from "./sidebar/SidebarThreadGroup";
@@ -32,12 +31,16 @@ export function ChatTree({
   tree,
   roots,
   acceptsTopLevel = false,
+  canNest,
+  onNest,
   renderRow,
 }: {
   tree: BuiltChatTree;
   roots: readonly string[];
   /** Shows a place to drop a child that should stand on its own. */
   acceptsTopLevel?: boolean;
+  canNest: (chat: Chat, parent: Chat | null) => boolean;
+  onNest: (chat: Chat, parent: Chat | null) => void;
   renderRow: (chat: Chat, section: ChatSection, row: ChatTreeRow) => ReactNode;
 }) {
   const gt = useGT();
@@ -53,10 +56,19 @@ export function ChatTree({
     setDrag(null);
     setOver(null);
   };
-  const accepts = (target: string | null) =>
-    drag !== null && (parents.get(drag) ?? null) !== target && canMove(parents, drag, target);
+  const chatAt = (id: string | null) => (id === null ? null : (chats.get(id) ?? null));
+  const accepts = (target: string | null) => {
+    const chat = chatAt(drag);
+    return (
+      chat !== null &&
+      (parents.get(drag!) ?? null) !== target &&
+      canMove(parents, drag!, target) &&
+      canNest(chat, chatAt(target))
+    );
+  };
   const drop = (target: string | null) => {
-    if (drag !== null && accepts(target)) setChatParent(drag, parents.get(drag) ?? null, target);
+    const chat = chatAt(drag);
+    if (chat !== null && accepts(target)) onNest(chat, chatAt(target));
     endDrag();
   };
   const descendants = (id: string): string[] =>
@@ -90,7 +102,7 @@ export function ChatTree({
         <div
           data-testid="chat-tree-line"
           className="relative transition-opacity data-moving:opacity-45 data-target:**:data-sidebar-row:bg-primary/10 data-target:**:data-sidebar-row:inset-ring data-target:**:data-sidebar-row:inset-ring-primary/70 motion-reduce:transition-none"
-          draggable
+          draggable={canNest(chats.get(id)!, null)}
           data-target={(over === id && accepts(id)) || undefined}
           data-moving={drag === id || undefined}
           onDragStart={(event) => {
@@ -167,7 +179,7 @@ export function ChatTree({
   return (
     <>
       {roots.map((id) => branch(id, true))}
-      {acceptsTopLevel && drag !== null && parents.get(drag) ? (
+      {acceptsTopLevel && accepts(null) ? (
         // Pinned to the end of the list, so starting a drag never moves a row under the pointer.
         <li
           className="sticky bottom-0 z-10 list-none rounded-md bg-sidebar"

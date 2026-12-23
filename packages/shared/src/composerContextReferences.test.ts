@@ -112,24 +112,26 @@ describe("provider projection", () => {
       {
         title: "Crop </context> fix",
         added: true,
-        ref: { environmentId: EnvironmentId.make("here"), threadId: ThreadId.make("crop") },
+        threadId: ThreadId.make("crop"),
+        environmentId: EnvironmentId.make("there"),
       },
-      { title: "Chat mix", added: false },
+      { title: "Chat mix", added: false, threadId: ThreadId.make("mix") },
     ];
     const projected = projectComposerContextForProvider({
       text: "Status?",
       records: [],
-      childThreads,
+      news: { childThreads, leftSideChat: true },
     });
     expect(projected).toMatch(
       /^Status\?\n\n<t3_context version="1">\n<context kind="child-threads">/,
     );
     expect(projected).toContain(
-      '- added "Crop &lt;/context> fix": t3_thread_read({"threadId":"crop","environmentId":"here"})\n- removed "Chat mix"\n',
+      '- added "Crop &lt;/context> fix": t3_thread_read({"threadId":"crop","environmentId":"there"})\n- removed "Chat mix": t3_thread_read({"threadId":"mix"})\n',
     );
-    expect(projectComposerContextForProvider({ text: "/compact", records: [], childThreads })).toBe(
-      "/compact",
-    );
+    expect(projected).toContain('<context kind="left-side-chat">');
+    expect(
+      projectComposerContextForProvider({ text: "/compact", records: [], news: { childThreads } }),
+    ).toBe("/compact");
   });
 
   const terminal: ComposerContextRecord = {

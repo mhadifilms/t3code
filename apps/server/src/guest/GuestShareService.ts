@@ -243,20 +243,21 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** A guest never gets the names of the owner's other chats; the chat does not show them either. */
-const withoutChildThreads = <
+/** A guest never gets the names of the owner's other chats. */
+const withoutThreadNews = <
   Message extends { readonly context?: OrchestrationMessageContext | undefined },
 >(
   message: Message,
 ): Message => {
-  if (message.context?.childThreads === undefined) return message;
-  const { childThreads: _childThreads, ...context } = message.context;
+  if (message.context === undefined) return message;
+  const { childThreads: _childThreads, leftSideChat: _leftSideChat, ...context } = message.context;
   return { ...message, context };
 };
 
 /** Guests see the command preview and changed filenames, without host log paths or file diffs. */
 const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
-  if (item.type === "user_message") return withoutChildThreads(item);
+  if (item.type === "user_message") return withoutThreadNews(item);
+  if (item.type === "child_thread") return { ...item, title: null };
   if (item.type === "command_execution" && item.savedOutputPath) {
     return { ...item, savedOutputPath: null };
   }
@@ -658,7 +659,7 @@ const make = Effect.gen(function* () {
           if (endsShare(item.event)) return item;
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
           if (item.event.type === "message.updated") {
-            const payload = withoutChildThreads(item.event.payload);
+            const payload = withoutThreadNews(item.event.payload);
             return { ...item, event: { ...item.event, payload } };
           }
           return item.event.type === "turn-item.updated"
@@ -676,7 +677,7 @@ const make = Effect.gen(function* () {
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
-        messages: snapshot.projection.messages.map(withoutChildThreads),
+        messages: snapshot.projection.messages.map(withoutThreadNews),
         turnItems: snapshot.projection.turnItems.map(guestTurnItem),
         visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
       }),

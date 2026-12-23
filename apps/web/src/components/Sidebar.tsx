@@ -5,13 +5,13 @@ import {
   canMove,
   chatColor,
   type ChatSection,
-  originalParent,
+  openBranch,
   setChatColor,
-  setChatParent,
   toggleChatFold,
   useChatTree,
 } from "./chatTreeState";
-import { isParentChat, parentGroup } from "./parentChats";
+import { canNestThread, useThreadNesting } from "./useThreadNesting";
+import { isAgentRunThread } from "@t3tools/shared/threadNesting";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -187,6 +187,7 @@ import {
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
+  waitForThreadShell,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -543,31 +544,32 @@ function resolveDraggedSettledOrder(
 }
 
 /** The agent runs and side chats the tree lists under their parents, newest first. */
-function nestedTreeThreads(
+const nestedTreeThreads = (
   threads: readonly EnvironmentThreadShell[],
-  options: {
-    readonly delegatedUnderParent: ReadonlySet<string>;
-    readonly isTopLevel: (key: string) => boolean;
-    readonly scopedProjectKeys: ReadonlySet<string> | null;
-  },
-): readonly EnvironmentThreadShell[] {
-  return threads
+  delegatedUnderParent: ReadonlySet<string>,
+) =>
+  threads
     .filter(
       (thread) =>
         thread.archivedAt === null &&
-        originalParent(thread) !== null &&
+        (isAgentRunThread(thread) || thread.lineage.sideChat === true) &&
         isShownUnderParent(
           scopeThreadRef(thread.environmentId, thread.id),
           thread.lineage,
-          options.delegatedUnderParent,
-        ) &&
-        // Under a parent it goes where the parent goes. On its own it follows the project filter.
-        (options.scopedProjectKeys === null ||
-          !options.isTopLevel(threadShellKey(thread)) ||
-          options.scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+          delegatedUnderParent,
+        ),
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
+
+/** Where each thread that moved to another machine continues. Its children still name the old one. */
+const movedThreadKeys = (threads: readonly EnvironmentThreadShell[]) =>
+  new Map(
+    threads.flatMap((thread) =>
+      thread.handoff?.state === "departed"
+        ? [[threadShellKey(thread), scopedThreadKey(thread.handoff)] as const]
+        : [],
+    ),
+  );
 
 function routeThreadOnly(
   threads: readonly EnvironmentThreadShell[],
@@ -1156,6 +1158,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const savedTree = useChatTree();
   const treeMode = savedTree.enabled === true;
+  const threadNesting = useThreadNesting();
+  const nestThreads = (
+    children: readonly EnvironmentThreadShell[],
+    parent: Pick<EnvironmentThreadShell, "environmentId" | "id"> | null,
+  ) => {
+    if (parent !== null)
+      openBranch(scopedThreadKey(scopeThreadRef(parent.environmentId, parent.id)));
+    return threadNesting.nest(children, parent);
+  };
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const manualProjectOrder = useClientSettings(
     (settings) => settings.sidebarProjectSortOrder === "manual",
@@ -1595,11 +1606,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ...visibleSnoozedThreads.map((thread) => [thread, "snoozed"] as const),
           ...renderedSettledThreads.map((thread) => [thread, "settled"] as const),
         ],
-        nested: nestedTreeThreads(listedThreads, {
-          delegatedUnderParent,
-          isTopLevel: (key) => savedTree.parents?.[key] === null,
-          scopedProjectKeys,
-        }),
+        nested: nestedTreeThreads(listedThreads, delegatedUnderParent),
+        moved: movedThreadKeys(threads),
         active: routeThreadKey,
       })
     : null;
@@ -2252,33 +2260,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
-  const resolveChatDrop = (point: { x: number; y: number }) => {
-    const key = contextDragKeyRef.current;
-    if (!key || !showThreadList || projectFolders !== null) return null;
-    const child = threadByKeyRef.current.get(key);
-    if (!child || isParentChat(child) || contextDragThreads().length !== 1) return null;
-    const row = document
-      .elementsFromPoint(point.x, point.y)
-      .map((el) => el.closest<HTMLElement>("[data-thread-item], [data-parent-chat]"))
-      .find((el) => el && el.dataset.threadItem !== key);
-    if (!row || !threadListRef.current?.contains(row)) return null;
-    const rect = row.getBoundingClientRect();
-    // The left side stays available for reordering, including dragging out.
-    if (point.x < rect.left + rect.width * 0.68) return null;
-    const parent = threadByKeyRef.current.get(
-      row.dataset.threadItem ?? row.dataset.parentChat ?? "",
-    );
-    if (
-      !parent ||
-      (parent.group && !isParentChat(parent)) ||
-      (child.group && child.group.id === parent.group?.id) ||
-      !readEnvironmentThreadGroupsEnabled(child.environmentId) ||
-      !readEnvironmentThreadGroupsEnabled(parent.environmentId) ||
-      !canOperateThreads([parent, child])
-    )
-      return null;
-    return { row, parent, child };
-  };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
@@ -2293,15 +2274,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!contextDrag && scroll?.outside) flushSync(updateDragState);
     else updateDragState();
     const folderMove = contextDrag ? null : resolveFolderMove(point);
-    const chatDrop = contextDrag ? null : resolveChatDrop(point);
-    showFolderMoveTarget(chatDrop?.row ?? folderMove?.row ?? null);
-    if (chatDrop) {
-      moveThreadContextDragGhost(point, {
-        title: gt`Move under ${{ title: chatDrop.parent.title }}`,
-        count: 1,
-      });
-      return true;
-    }
+    showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
       if (scroll?.outside) {
         scroll.outside = false;
@@ -2329,20 +2302,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
-    const drop = resolveChatDrop(point);
-    if (drop) {
-      const group = parentGroup(drop.parent);
-      if (group)
-        void (async () => {
-          if (
-            !drop.parent.group &&
-            (await setThreadGroups([{ thread: drop.parent, group }])).length
-          )
-            return;
-          await setThreadGroups([{ thread: drop.child, group }]);
-        })();
-      return true;
-    }
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;
@@ -2658,9 +2617,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             section,
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(isParentChat(thread) || (outline.collapsed && key !== routeRowThreadKey)
-              ? { hidden: true }
-              : {}),
+            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
           },
         ];
       });
@@ -3267,7 +3224,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
-              ...(groups
+              ...(treeMode && selectedThreads.every((thread) => canNestThread(thread, null))
+                ? [{ id: "new-parent-chat", label: gt`New parent chat` }]
+                : []),
+              ...(groups && !treeMode
                 ? buildGroupMenuItems(
                     {
                       grouped: selectedThreads.some((thread) => thread.group),
@@ -3311,6 +3271,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value), messages)
       )
         return;
+      if (clicked.value === "new-parent-chat") {
+        const parent = await threadNesting.create(selectedThreads[0]!);
+        if (!parent) return;
+        await nestThreads(selectedThreads, parent);
+        // Also clears the selection.
+        await navigateToThread(scopeThreadRef(parent.environmentId, parent.id));
+        return;
+      }
       // Read again: a group can be renamed or removed while the menu is open.
       const joined = joinableGroups(selectedThreads)?.find(
         (g) => clicked.value === `group:${g.id}`,
@@ -3523,11 +3491,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadByKeyRef.current.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
-        const parentChat =
-          thread.group &&
-          threads.find(
-            (candidate) => candidate.group?.id === thread.group?.id && isParentChat(candidate),
-          );
         const threadWorkspacePath =
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
@@ -3561,15 +3524,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ...(chatTree?.parents.has(threadKey)
                   ? {
                       canReportToParent: treeParent !== undefined,
+                      canStartChild: canNestThread(thread, thread),
                       tree: {
-                        hasParent: treeParentKey !== null,
+                        canLeave: treeParentKey !== null && canNestThread(thread, null),
                         parents: chatTree.roots.main
                           .filter(
                             (key) =>
                               key !== treeParentKey &&
                               chatTree.sections.get(threadKey) !== "settled" &&
                               chatTree.sections.get(threadKey) !== "snoozed" &&
-                              canMove(chatTree.parents, threadKey, key),
+                              canMove(chatTree.parents, threadKey, key) &&
+                              canNestThread(thread, chatTree.chats.get(key)!),
                           )
                           .slice(0, CHAT_TREE_MENU_PARENTS)
                           .map((key) => ({ id: key, title: chatTree.chats.get(key)!.title })),
@@ -3580,11 +3545,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       },
                     }
                   : !treeMode && readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                    ? {
-                        grouped: !!thread.group,
-                        canStartChild: !thread.group || isParentChat(thread),
-                        canReportToParent: !!parentChat && !isParentChat(thread),
-                      }
+                    ? { grouped: !!thread.group }
                     : {}),
                 branch: thread.branch ?? null,
                 isPinned,
@@ -3646,7 +3607,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         if (clicked.value.startsWith("chat-parent:")) {
-          setChatParent(threadKey, treeParentKey, clicked.value.slice("chat-parent:".length));
+          const parent = threadByKeyRef.current.get(clicked.value.slice("chat-parent:".length));
+          if (parent) void nestThreads([thread], parent);
           return;
         }
         if (clicked.value.startsWith("chat-color:")) {
@@ -3657,12 +3619,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         switch (clicked.value) {
           case "chat-top-level":
-            setChatParent(threadKey, treeParentKey, null);
+            void nestThreads([thread], null);
             return;
           case "report-to-parent": {
-            const target = treeMode ? treeParent : parentChat;
-            if (target) {
-              const ref = scopeThreadRef(target.environmentId, target.id);
+            if (treeParent) {
+              const ref = scopeThreadRef(treeParent.environmentId, treeParent.id);
               useComposerDraftStore
                 .getState()
                 .addThreadContexts(ref, [threadContextRecord(threadRef, thread.title)], {
@@ -3673,12 +3634,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "new-child-chat": {
-            const group = parentGroup(thread);
-            if (!group || (!thread.group && (await setThreadGroups([{ thread, group }])).length))
-              return;
-            await handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
-              group,
-            });
+            const child = await threadNesting.create(thread);
+            if (!child) return;
+            const ref = scopeThreadRef(child.environmentId, child.id);
+            await waitForThreadShell(ref);
+            const shell = readThreadShell(ref);
+            if (shell) await nestThreads([shell], thread);
+            await navigateToThread(ref);
             return;
           }
           case "group":
@@ -4409,6 +4371,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         section: ChatSection,
                         row: ChatTreeRow,
                       ) => renderThreadRow(chat, section, undefined, row);
+                      const nestTreeChat = (
+                        chat: EnvironmentThreadShell,
+                        parent: EnvironmentThreadShell | null,
+                      ) => void nestThreads([chat], parent);
                       return [
                         drafts,
                         <ChatTree
@@ -4416,6 +4382,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           tree={chatTree}
                           roots={chatTree.roots.main}
                           acceptsTopLevel
+                          canNest={canNestThread}
+                          onNest={nestTreeChat}
                           renderRow={renderTreeRow}
                         />,
                         snoozedThreads.length > 0 ? snoozedHeader("mt-auto") : null,
@@ -4423,6 +4391,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key="snoozed"
                           tree={chatTree}
                           roots={chatTree.roots.snoozed}
+                          canNest={canNestThread}
+                          onNest={nestTreeChat}
                           renderRow={renderTreeRow}
                         />,
                         settledCount > 0
@@ -4432,6 +4402,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key="settled"
                           tree={chatTree}
                           roots={chatTree.roots.settled}
+                          canNest={canNestThread}
+                          onNest={nestTreeChat}
                           renderRow={renderTreeRow}
                         />,
                       ];
@@ -4446,8 +4418,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
-                            onOpenParent={navigateToThread}
-                            onParentMenu={handleThreadContextMenu}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}

@@ -1,7 +1,7 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../test-fixtures";
-import { buildChatTree, canMove, chatKey, type ChatSection, moveChat } from "./chatTreeState";
+import { buildChatTree, canMove, chatKey, type ChatSection } from "./chatTreeState";
 
 const chat = (id: string, overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
   makeThreadFixture({ id: ThreadId.make(id), title: id, ...overrides });
@@ -25,19 +25,6 @@ it("rejects moving a parent into its own descendants", () => {
   expect(canMove(parents, "b", null)).toBe(true);
 });
 
-it("notes a move for both parents, and drops the note when the chat goes back first", () => {
-  const moved = moveChat({ folded: ["b"] }, "child", "a", "b");
-  expect(moved.notices).toEqual({
-    a: [{ child: "child", added: false }],
-    b: [{ child: "child", added: true }],
-  });
-  expect(moved.folded).toEqual([]);
-  const detached = moveChat(moved, "child", "b", null);
-  expect(detached.parents?.child).toBeNull();
-  expect(detached.notices?.b).toEqual([]);
-  expect(moveChat(detached, "child", null, "a").notices?.a).toEqual([]);
-});
-
 describe("buildChatTree", () => {
   const build = (
     listed: ReadonlyArray<readonly [ReturnType<typeof chat>, ChatSection]>,
@@ -52,32 +39,28 @@ describe("buildChatTree", () => {
     ReturnType<typeof chat>,
     ReturnType<typeof chat>,
   ];
-  const under = (child: typeof a, parent: typeof a) => ({ [chatKey(child)]: chatKey(parent) });
+  const under = (child: typeof a, parent: typeof a) => ({
+    ...child,
+    nestedUnder: { threadId: parent.id },
+  });
 
   it("keeps the sidebar's order and lists children after their parent", () => {
-    const { rows } = build(
-      [
-        [a, "pinned"],
-        [b, "active"],
-        [c, "active"],
-        [d, "active"],
-      ],
-      { tree: { parents: { ...under(d, a), ...under(b, d) } } },
-    );
+    const { rows } = build([
+      [a, "pinned"],
+      [under(b, d), "active"],
+      [c, "active"],
+      [under(d, a), "active"],
+    ]);
     expect(rows).toEqual(["a", "d", "b", "c"]);
   });
 
   it("leaves a settled child in Settled, so opening the shelf moves nothing above it", () => {
-    const parents = { ...under(b, a), ...under(d, c) };
-    const { tree } = build(
-      [
-        [a, "active"],
-        [b, "settled"],
-        [c, "settled"],
-        [d, "settled"],
-      ],
-      { tree: { parents } },
-    );
+    const { tree } = build([
+      [a, "active"],
+      [under(b, a), "settled"],
+      [c, "settled"],
+      [under(d, c), "settled"],
+    ]);
     expect(tree.roots).toEqual({
       main: [chatKey(a)],
       snoozed: [],
@@ -93,30 +76,37 @@ describe("buildChatTree", () => {
     const nested = [deeper, finished, run];
     expect(build([[a, "active"]], { nested }).rows).toEqual(["a", "run", "deeper"]);
     expect(build([[b, "active"]], { nested }).rows).toEqual(["b"]);
-    expect(
-      build([[a, "active"]], { nested, tree: { parents: { [chatKey(run)]: null } } }).rows,
-    ).toEqual(["a", "run", "deeper"]);
   });
 
   it("keeps the open chat's row when its branch is closed", () => {
-    const tree = { parents: { ...under(b, a), ...under(c, a) }, folded: [chatKey(a)] };
+    const tree = { folded: [chatKey(a)] };
     const listed = [
       [a, "active"],
-      [b, "active"],
-      [c, "active"],
+      [under(b, a), "active"],
+      [under(c, a), "active"],
     ] as const;
     expect(build(listed, { tree }).rows).toEqual(["a"]);
     expect(build(listed, { tree, active: chatKey(c) }).rows).toEqual(["a", "c"]);
   });
 
-  it("survives a saved cycle", () => {
-    const { rows } = build(
+  it("follows a parent that moved to another machine", () => {
+    const away = chat("a", { environmentId: EnvironmentId.make("elsewhere") });
+    const { tree } = build(
       [
-        [a, "active"],
-        [b, "active"],
+        [away, "active"],
+        [under(b, a), "active"],
       ],
-      { tree: { parents: { ...under(a, b), ...under(b, a) } } },
+      { moved: new Map([[chatKey(a), chatKey(away)]]) },
     );
+    expect(tree.parents.get(chatKey(b))).toBe(chatKey(away));
+  });
+
+  // Two machines can each accept one half of it.
+  it("survives a cycle", () => {
+    const { rows } = build([
+      [under(a, b), "active"],
+      [under(b, a), "active"],
+    ]);
     expect([...rows].sort()).toEqual(["a", "b"]);
   });
 });

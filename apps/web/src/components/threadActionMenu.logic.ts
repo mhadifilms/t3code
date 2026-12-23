@@ -111,7 +111,9 @@ export function buildDraftActionMenuItems(
 
 /** Where a chat sits in the chat tree, and where it can go. */
 export interface ChatTreeMenuState {
-  readonly hasParent: boolean;
+  /** Whether it sits under a chat it can leave. */
+  readonly canLeave: boolean;
+  /** The chats it can go under. */
   readonly parents: ReadonlyArray<{ readonly id: string; readonly title: string }>;
   /** The branch's color. Undefined for a chat that heads no branch. */
   readonly color?: string | undefined;
@@ -182,8 +184,8 @@ export type SidebarThreadMenuState = Omit<
  * Hand off are only submenus; their children decide.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
-  // The chat tree is kept on this device.
-  if (/^chat-(top-level|parent|color)/.test(action)) return false;
+  // A branch's color is kept on this device.
+  if (action.startsWith("chat-color")) return false;
   return ![
     "find",
     "organize",
@@ -391,7 +393,7 @@ function chatTreeItems(
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
-    ...(tree.hasParent
+    ...(tree.canLeave
       ? [{ id: "chat-top-level" as const, label: resolve(msg("Move to top level")) }]
       : []),
     ...(tree.parents.length > 0

@@ -4676,6 +4676,8 @@
   "dd4c9171aa1932db": "Context handed off",
   "93518930036bf744": "Thread forked",
   "680804065f42e3a9": "Thread created",
+  "5f0ba40ad2306826": "Child chat added",
+  "b1f88abf074ebf22": "Child chat removed",
   "804788512db53b4b": ["Link ", ["target"]],
   "3731506899160dae": "Tool call",
   "91fd96002f12aebc": "Plan updated",

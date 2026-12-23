@@ -454,7 +454,7 @@ export const layer: Layer.Layer<
                   projectComposerContextForProvider({
                     text: message.text,
                     records: message.context?.records ?? [],
-                    childThreads: message.context?.childThreads,
+                    news: message.context,
                   }),
                 ),
                 attachments: message.attachments,

@@ -205,7 +205,9 @@ it.effect("spends an invite once and ends the guest stream when the owner stops 
 const ownerContext = {
   version: 1,
   records: [],
-  childThreads: [{ title: "Private plans", added: true }],
+  childThreads: [
+    { title: "Private plans", added: true, threadId: ThreadId.make("thread:private") },
+  ],
 } as const;
 
 it.effect("streams the owner's thread events after the share and a snapshot", () =>

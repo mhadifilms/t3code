@@ -259,7 +259,10 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
-  /** On a regular fork of a side chat, the thread that supplied the side chat's context. */
+  /**
+   * The thread that supplied a side chat's context, on a regular fork of that side chat and on one
+   * the user made its own thread. That one still has the thread as its parent here.
+   */
   sideChatContextThreadId: Schema.optional(ThreadId),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
@@ -671,6 +674,11 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  /**
+   * The chat this one is filed under, which can live on another machine. Only listed threads have
+   * one: a side chat or subagent sits under the thread in its lineage. A deleted parent is ignored.
+   */
+  nestedUnder: Schema.optional(Schema.NullOr(OrchestrationV2ThreadReference)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
@@ -730,7 +738,9 @@ export function applyOrchestrationV2ThreadVisit<Thread extends OrchestrationV2Ap
 
 /** A thread another agent drives: a local subagent or a task delegated from a linked environment. */
 export const isDelegatedAppThread = (
-  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  thread: Pick<OrchestrationV2AppThread, "lineage"> & {
+    readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"] | null;
+  },
 ): boolean =>
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
@@ -2458,6 +2468,13 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     }),
     Schema.Struct({
       ...base,
+      /** A chat was filed under this one, or taken out. Cancelled: undone before the agent heard. */
+      type: Schema.Literal("child_thread"),
+      change: Schema.Literals(["added", "removed"]),
+      child: OrchestrationV2ThreadReference,
+    }),
+    Schema.Struct({
+      ...base,
       ...OrchestrationV2SecretRequestFields,
     }),
     Schema.Struct({
@@ -2868,6 +2885,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  nestedUnder: OrchestrationV2AppThread.fields.nestedUnder,
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2958,6 +2976,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
+  nestedUnder: OrchestrationV2ThreadShell.fields.nestedUnder,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
@@ -3782,6 +3801,28 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+  }),
+  Schema.Struct({
+    /**
+     * Files the thread under `parent`, or at the top level (null). A side chat taken out of its
+     * thread becomes a thread of its own. Rejected for a subagent, whose result goes to its parent.
+     */
+    type: Schema.Literal("thread.nest"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    parent: Schema.NullOr(OrchestrationV2ThreadReference),
+  }),
+  Schema.Struct({
+    /** Tells `threadId` that a chat on another machine was filed under it, or taken out. */
+    type: Schema.Literal("thread.remote-child.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    child: Schema.Struct({
+      threadId: ThreadId,
+      environmentId: EnvironmentId,
+      title: TrimmedNonEmptyString,
+    }),
+    nested: Schema.Boolean,
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */

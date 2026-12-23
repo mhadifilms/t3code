@@ -7,6 +7,7 @@ import {
   type ScopedThreadRef,
   sideChatContextThreadId,
 } from "@t3tools/contracts";
+import { parentOf } from "@t3tools/shared/threadNesting";
 
 /** Where a thread came from, for the one link that leads back there. */
 export type ThreadOrigin =
@@ -27,6 +28,14 @@ export function threadReferenceRef(
     environmentId: reference.environmentId ?? environmentId,
     threadId: reference.threadId,
   };
+}
+
+/** The thread `thread` sits under: the one it was filed under, or its side chat's or agent's. */
+export function threadParentRef(
+  thread: Parameters<typeof parentOf>[0] & { readonly environmentId: EnvironmentId },
+): ScopedThreadRef | null {
+  const parent = parentOf(thread);
+  return parent === null ? null : threadReferenceRef(parent, thread.environmentId);
 }
 
 /** The thread whose agent sent `message`, here or in a linked environment. */

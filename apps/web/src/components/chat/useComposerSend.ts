@@ -177,9 +177,6 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
-import { clearChildChanges, pendingChildChanges } from "../chatTreeState";
-import { childThreadContext } from "./childThreadContext";
-import { readThreadShell } from "../../state/entities";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -1203,21 +1200,6 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
-    const parentKey = scopedThreadKey(scopeThreadRef(environmentId, threadIdForSend));
-    // Approval feedback, slash commands and older servers cannot carry it, so it waits.
-    const childContext =
-      isServerThread &&
-      approvalFeedbackTarget === undefined &&
-      !messageTextForSend.trimStart().startsWith("/") &&
-      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-        .childThreadContext === true
-        ? childThreadContext({
-            changes: pendingChildChanges(parentKey),
-            titleOf: (ref) => readThreadShell(ref)?.title ?? null,
-            canRead: (ref) =>
-              ref.environmentId === environmentId || linkedEnvironments.has(ref.environmentId),
-          })
-        : null;
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
@@ -1227,7 +1209,6 @@ export function useComposerSend(input: ComposerSendInput) {
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
-        childThreads: childContext?.childThreads ?? [],
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
@@ -1796,7 +1777,6 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        if (childContext) clearChildChanges(parentKey, childContext.told);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

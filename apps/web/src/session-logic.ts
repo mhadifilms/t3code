@@ -299,6 +299,7 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "handoff",
   "run_interrupt_request",
   "run_interrupt_result",
+  "child_thread",
   "secret_request",
   "feedback_request",
   "handoff_request",
@@ -309,6 +310,8 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
 const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "fork",
   "thread_created",
+  // Belongs to no run, so no run's fold may hide it.
+  "child_thread",
   // Still answerable after a steer supersedes the attempt that asked.
   "secret_request",
   "feedback_request",

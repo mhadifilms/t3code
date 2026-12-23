@@ -772,7 +772,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             mimeType: "image/png",
             sizeBytes: 5,
           }) as const;
-        const childThreads = [{ title: "Crop fix", added: true }];
+        const childThreads = [{ title: "Crop fix", added: true, threadId: ThreadId.make("crop") }];
         const shared = storedFile("shared");
         const dropped = storedFile("dropped");
         const filePath = (file: typeof shared) =>

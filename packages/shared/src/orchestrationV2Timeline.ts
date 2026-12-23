@@ -66,6 +66,10 @@ function isHeldRun(run: TimelineRun): boolean {
   return run.status === "queued" || (run.status === "cancelled" && run.startedAt == null);
 }
 
+/** A chat moved in and back out before the agent heard of it leaves no row. */
+const isUndoneChildThreadChange = (item: TimelineTurnItem) =>
+  item.type === "child_thread" && item.status === "cancelled";
+
 export function isOrchestrationV2TurnItemVisible(input: {
   readonly item: TimelineTurnItem;
   readonly runs: ReadonlyArray<TimelineRun>;
@@ -73,6 +77,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
   readonly items: ReadonlyArray<TimelineTurnItem>;
 }): boolean {
   const { item } = input;
+  if (isUndoneChildThreadChange(item)) return false;
   // Runs are in ordinal order, so a streaming item's run is usually the last one.
   const run = item.runId === null ? undefined : input.runs.findLast(({ id }) => id === item.runId);
   if (run?.status === "rolled_back") return false;
@@ -115,7 +120,9 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     if (roots === undefined) supersededRoots.set(attempt.runId, (roots = new Set()));
     roots.add(attempt.rootNodeId);
   }
-  if (statuses.size === 0 && supersededRoots.size === 0) return () => true;
+  if (statuses.size === 0 && supersededRoots.size === 0) {
+    return (item) => !isUndoneChildThreadChange(item);
+  }
   const interruptRuns = new Set<TimelineTurnItem["runId"]>();
   if (supersededRoots.size > 0) {
     for (const item of input.items) {
@@ -125,6 +132,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     }
   }
   return (item) => {
+    if (isUndoneChildThreadChange(item)) return false;
     const status = item.runId === null ? undefined : statuses.get(item.runId);
     if (status === "rolled_back") return false;
     if (

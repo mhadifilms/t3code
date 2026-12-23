@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadParentRef } from "@t3tools/client-runtime/thread-origin";
 import type { ProjectIconColor } from "@t3tools/contracts";
 import type { EnvironmentThreadShell as Chat } from "@t3tools/client-runtime/state/models";
 
@@ -13,18 +14,17 @@ const subscribe = (fn: () => void) => {
   };
 };
 const read = () => localStorage.getItem(key) ?? "{}";
-export type Tree = {
+/** How this device shows the tree. The servers keep the tree itself, on each thread. */
+export type TreeView = {
   enabled?: boolean;
   colors?: Record<string, ProjectIconColor>;
-  parents?: Record<string, string | null>;
   folded?: string[];
-  notices?: Record<string, { child: string; added: boolean }[]>;
 };
 // Every reader of one saved value shares one object, so it only changes when the tree does.
-let parsed: { raw: string; tree: Tree } = { raw: "{}", tree: {} };
-function parse(raw: string): Tree {
+let parsed: { raw: string; tree: TreeView } = { raw: "{}", tree: {} };
+function parse(raw: string): TreeView {
   if (parsed.raw === raw) return parsed.tree;
-  let tree: Tree = {};
+  let tree: TreeView = {};
   try {
     tree = JSON.parse(raw) ?? {};
   } catch {
@@ -41,18 +41,11 @@ export function useChatTree() {
 export function useChatTreeEnabled() {
   return useSyncExternalStore(subscribe, () => readTree().enabled === true);
 }
-export function changeTree(edit: (tree: Tree) => Tree) {
+export function changeTree(edit: (tree: TreeView) => TreeView) {
   localStorage.setItem(key, JSON.stringify(edit(readTree())));
   window.dispatchEvent(new Event(key));
 }
 export const chatKey = (c: Chat) => scopedThreadKey(scopeThreadRef(c.environmentId, c.id));
-export function originalParent(c: Chat) {
-  if (c.delegatedFrom) return scopedThreadKey(c.delegatedFrom);
-  const { parentThreadId, relationshipToParent, sideChat } = c.lineage;
-  return parentThreadId && (sideChat || relationshipToParent === "subagent")
-    ? scopedThreadKey(scopeThreadRef(c.environmentId, parentThreadId))
-    : null;
-}
 export function canMove(
   parents: ReadonlyMap<string, string | null>,
   child: string,
@@ -65,26 +58,6 @@ export function canMove(
   }
   return true;
 }
-export function moveChat(tree: Tree, child: string, from: string | null, to: string | null): Tree {
-  if (from === to) return tree;
-  const notices = { ...tree.notices };
-  for (const id of [from, to]) {
-    if (!id) continue;
-    const added = id === to;
-    const pending = notices[id] ?? [];
-    const rest = pending.filter((n) => n.child !== child);
-    // Moving a chat out and back before the parent heard about it leaves nothing to tell.
-    const undoes = pending.some((n) => n.child === child && n.added !== added);
-    notices[id] = undoes ? rest : [...rest, { child, added }].slice(-12);
-  }
-  return {
-    ...tree,
-    parents: { ...tree.parents, [child]: to },
-    folded: (tree.folded ?? []).filter((id) => id !== to),
-    notices,
-  };
-}
-
 export function toggleChatFold(id: string) {
   changeTree((tree) => {
     const folded = tree.folded ?? [];
@@ -98,34 +71,16 @@ export function toggleChatFold(id: string) {
 export const setChatColor = (id: string, color: ProjectIconColor) =>
   changeTree((tree) => ({ ...tree, colors: { ...tree.colors, [id]: color } }));
 
-export const setChatParent = (id: string, from: string | null, to: string | null) =>
-  changeTree((tree) => moveChat(tree, id, from, to));
+/** Shows a branch that just took in a chat. */
+export const openBranch = (id: string) =>
+  changeTree((tree) => ({ ...tree, folded: (tree.folded ?? []).filter((other) => other !== id) }));
 
 const DEFAULT_COLORS = ["emerald", "blue", "rose", "violet", "amber", "cyan"] as const;
-export const chatColor = (tree: Tree, id: string) =>
+export const chatColor = (tree: TreeView, id: string) =>
   tree.colors?.[id] ??
   DEFAULT_COLORS[
     Array.from(id).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % DEFAULT_COLORS.length
   ]!;
-
-/** Child changes the parent has not been told about yet. None while the chat tree is off. */
-export const pendingChildChanges = (parent: string) => {
-  const tree = readTree();
-  return (tree.enabled && tree.notices?.[parent]) || [];
-};
-export const clearChildChanges = (
-  parent: string,
-  told: ReadonlyArray<{ child: string; added: boolean }>,
-) =>
-  changeTree((tree) => ({
-    ...tree,
-    notices: {
-      ...tree.notices,
-      [parent]: (tree.notices?.[parent] ?? []).filter(
-        (n) => !told.some((t) => t.child === n.child && t.added === n.added),
-      ),
-    },
-  }));
 
 export type ChatSection = "pinned" | "active" | "working" | "snoozed" | "settled";
 type ChatZone = "main" | "snoozed" | "settled";
@@ -140,9 +95,11 @@ const zoneOf = (section: ChatSection): ChatZone =>
  * child waits in Settled, and opening a shelf never moves the rows above it.
  */
 export function buildChatTree(input: {
-  readonly tree: Tree;
+  readonly tree: TreeView;
   readonly listed: ReadonlyArray<readonly [chat: Chat, section: ChatSection]>;
   readonly nested: readonly Chat[];
+  /** Where each chat that moved to another machine continues, by its old key. */
+  readonly moved?: ReadonlyMap<string, string>;
   readonly active: string | null;
 }) {
   const { tree, active } = input;
@@ -160,8 +117,9 @@ export function buildChatTree(input: {
     zones.set(id, zoneOf(section));
   }
   const wanted = (chat: Chat) => {
-    const chosen = tree.parents?.[chatKey(chat)];
-    return chosen === undefined ? originalParent(chat) : chosen;
+    const ref = threadParentRef(chat);
+    const key = ref === null ? null : scopedThreadKey(ref);
+    return key === null ? null : (input.moved?.get(key) ?? key);
   };
   // An agent run goes where its parent is, and out of sight with it. Runs can nest in runs.
   let waiting = input.nested.filter((chat) => !chats.has(chatKey(chat)));

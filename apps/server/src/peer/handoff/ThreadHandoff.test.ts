@@ -569,6 +569,14 @@ it.live.each([
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
+        // It sits under a thread on the box, which is beside it once it lands there.
+        const parentThreadId = ThreadId.make("thread:on-the-box");
+        yield* a.orchestrator.dispatch({
+          type: "thread.nest",
+          commandId: CommandId.make("command:nest"),
+          threadId,
+          parent: { threadId: parentThreadId, environmentId: box.environmentId },
+        });
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -612,6 +620,7 @@ it.live.each([
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        expect(there.thread.nestedUnder).toEqual({ threadId: parentThreadId });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );

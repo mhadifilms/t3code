@@ -577,6 +577,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   return (
     item.type === "fork" ||
     item.type === "thread_created" ||
+    item.type === "child_thread" ||
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
@@ -702,6 +703,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "fork":
     case "thread_created":
       return "zap";
+    case "child_thread":
+      return "message";
     case "secret_request":
       return "lock";
     case "feedback_request":
@@ -782,6 +785,10 @@ function itemSummary(
       return resolve(msg("Thread forked"));
     case "thread_created":
       return resolve(msg("Thread created"));
+    case "child_thread":
+      return item.change === "added"
+        ? resolve(msg("Child chat added"))
+        : resolve(msg("Child chat removed"));
     case "secret_request":
       return item.label;
     case "feedback_request":
@@ -862,6 +869,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "fork":
     case "thread_created":
       return item.targetThreadId;
+    case "child_thread":
+      return item.title;
     case "secret_request":
     case "link_request":
       return item.reason || null;

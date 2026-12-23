@@ -19,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import { formatChildThreadChanges } from "@t3tools/shared/composerContextReferences";
+import { formatThreadNews } from "@t3tools/shared/composerContextReferences";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
@@ -169,6 +169,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         },
       } as const;
       const removed = { ...response, contextId: ComposerContextId.make("removed") };
+      const childThreads = [{ title: "Crop fix", added: true, threadId: ThreadId.make("crop") }];
       const items = [
         importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
         answer,
@@ -177,7 +178,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           context: {
             version: 1,
             records: [response, removed],
-            childThreads: [{ title: "Crop fix", added: true }],
+            childThreads,
           } as const,
         },
       ];
@@ -212,7 +213,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         replyText,
         reply.text +
           '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]\n' +
-          formatChildThreadChanges([{ title: "Crop fix", added: true }]),
+          formatThreadNews({ childThreads }).join("\n"),
       ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),

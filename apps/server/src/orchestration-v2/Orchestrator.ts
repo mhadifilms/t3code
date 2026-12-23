@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { graphemePrefix, graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -19,7 +19,14 @@ import {
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  type ChildThreadChange,
+  isListedThreadLineage,
+  type OrchestrationV2ThreadReference,
+  sameThreadGroup,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -276,6 +283,14 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import {
+  hasLeftSideChat,
+  isAgentRunThread,
+  leftSideChatLineage,
+  parentOf,
+  sameThreadReference,
+} from "@t3tools/shared/threadNesting";
+import { latestChildChange, untoldChildChanges } from "./childThreads.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -814,6 +829,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.active.reorder":
     case "thread.tag.set":
     case "thread.group.set":
+    case "thread.nest":
+    case "thread.remote-child.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -7347,6 +7364,247 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** Everything `threadId`'s messages told its agent about the threads around it. */
+  const readThreadNews = Effect.fn("Orchestrator.readThreadNews")(function* (
+    threadId: ThreadId,
+    exceptMessageId?: MessageId,
+  ) {
+    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+      threadNewsOnly: true,
+    });
+    const runIds = [...new Set(messages.flatMap(({ runId }) => (runId === null ? [] : [runId])))];
+    const { runs } =
+      runIds.length === 0
+        ? { runs: [] }
+        : yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+    // Its agent may never have seen these, or saw them and was rewound past them.
+    const unheard = new Set(
+      runs.flatMap(({ id, status }) =>
+        status === "cancelled" || status === "failed" || status === "rolled_back" ? [id] : [],
+      ),
+    );
+    const heard = messages.filter(
+      ({ id, runId }) => id !== exceptMessageId && (runId === null || !unheard.has(runId)),
+    );
+    return {
+      childThreads: heard.flatMap(({ context }) => context?.childThreads ?? []),
+      leftSideChat: heard.some(({ context }) => context?.leftSideChat === true),
+    };
+  });
+
+  /** Puts the row in `parent`'s chat that says `child` came under it, or was taken out. */
+  const recordChildChange = Effect.fn("Orchestrator.recordChildChange")(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    parent: Pick<OrchestrationV2AppThread, "id" | "providerInstanceId">,
+    child: OrchestrationV2ThreadReference,
+    title: string,
+    change: "added" | "removed",
+  ) {
+    const { turnItems } = yield* projectionStore
+      .getThreadRecords(parent.id, ["turnItems"], { turnItemTypes: ["child_thread"] })
+      .pipe(mapDispatchError(command));
+    const latest = latestChildChange(turnItems, child);
+    if (latest?.change === change) return;
+    // Another machine can take out a child this one never heard of.
+    if (latest === undefined && change === "removed" && child.environmentId !== undefined) return;
+    const now = yield* DateTime.now;
+    // Undoing a change the agent has not heard of leaves nothing to show or tell.
+    const undone =
+      latest !== undefined &&
+      untoldChildChanges(
+        turnItems,
+        (yield* readThreadNews(parent.id).pipe(mapDispatchError(command))).childThreads,
+      ).includes(latest);
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: parent.id,
+      providerInstanceId: parent.providerInstanceId,
+      occurredAt: now,
+      payload: undone
+        ? { ...latest, status: "cancelled", updatedAt: now }
+        : {
+            id: idAllocator.derive.childThreadTurnItem({
+              commandId: command.commandId,
+              threadId: parent.id,
+            }),
+            threadId: parent.id,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "child_thread",
+            change,
+            child,
+          },
+    });
+  });
+
+  /**
+   * Adds what changed around the thread since its agent last heard. Only the server knows, so this
+   * replaces whatever the sender put there.
+   */
+  const withThreadNews = Effect.fn("Orchestrator.withThreadNews")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) {
+    const {
+      childThreads: _childThreads,
+      leftSideChat: _leftSideChat,
+      ...sent
+    } = command.context ?? { version: 1 as const, records: [] };
+    const unchanged = command.context === undefined ? command : { ...command, context: sent };
+    if (
+      // A slash command takes everything after it as its arguments.
+      command.text.trimStart().startsWith("/") ||
+      // These start outside the conversation, or can reach the agent without their context.
+      command.freshContext === true ||
+      command.idleCompaction !== undefined ||
+      command.notification !== undefined ||
+      command.delegatedCompletion !== undefined
+    ) {
+      return unchanged;
+    }
+    // A thread this same command creates has no news yet.
+    const records = yield* projectionStore
+      .getThreadRecords(command.threadId, ["turnItems"], { turnItemTypes: ["child_thread"] })
+      .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+    if (records === null) return unchanged;
+    const left = hasLeftSideChat(records.thread);
+    if (records.turnItems.length === 0 && !left) return unchanged;
+    const told = yield* readThreadNews(command.threadId, command.messageId);
+    const childThreads: Array<ChildThreadChange> = [];
+    for (const { change, child, title } of untoldChildChanges(
+      records.turnItems,
+      told.childThreads,
+    )) {
+      const thread =
+        child.environmentId === undefined
+          ? yield* projectionStore.findThread(child.threadId)
+          : null;
+      // A thread nobody wrote in yet has nothing to read, and often no title either.
+      if (
+        change === "added" &&
+        thread !== null &&
+        thread.historyOrigin === undefined &&
+        (yield* projectionStore.getRunCount(thread.id)) === 0
+      ) {
+        continue;
+      }
+      childThreads.push({
+        ...child,
+        title: graphemePrefix(thread?.title ?? title ?? "", COMPOSER_CONTEXT_LABEL_MAX_CHARS),
+        added: change === "added",
+      });
+    }
+    const leftSideChat = left && !told.leftSideChat;
+    if (childThreads.length === 0 && !leftSideChat) return unchanged;
+    return {
+      ...command,
+      context: {
+        ...sent,
+        ...(childThreads.length === 0 ? {} : { childThreads }),
+        ...(leftSideChat ? { leftSideChat } : {}),
+      },
+    };
+  });
+
+  /** The live thread `parent` names on this machine. One on another machine is checked by its client. */
+  const findLocalParent = Effect.fnUntraced(function* (
+    parent: OrchestrationV2ThreadReference | null,
+  ) {
+    if (parent === null || parent.environmentId !== undefined) return null;
+    const thread = yield* findThread(parent.threadId);
+    return thread?.deletedAt === null ? thread : null;
+  });
+
+  // The wrapper holds the deletion lock, under which alone parents change, and the locks of the
+  // thread and both its parents.
+  const dispatchThreadNest = Effect.fn("orchestrationV2.dispatch.threadNest")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.nest" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const { parent } = command;
+    const { thread, contextTransfers } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["contextTransfers"])
+      .pipe(mapDispatchError(command));
+    if (thread.deletedAt !== null) return yield* reject(`Thread ${thread.id} is deleted.`);
+    const from = parentOf(thread);
+    if (sameThreadReference(from, parent)) return;
+    if (isAgentRunThread(thread)) {
+      return yield* reject("A subagent stays under the thread that waits for its result.");
+    }
+    const leavesSideChat = thread.lineage.sideChat === true && from !== null;
+    if (
+      leavesSideChat &&
+      contextTransfers.some(
+        (transfer) =>
+          transfer.type === "fork" &&
+          transfer.targetThreadId === thread.id &&
+          transfer.status === "pending",
+      )
+    ) {
+      return yield* reject("Send a message in this side chat before you move it.");
+    }
+    const to = yield* findLocalParent(parent);
+    if (parent !== null && parent.environmentId === undefined) {
+      if (to === null) return yield* reject(`Thread ${parent.threadId} was not found.`);
+      if (isAgentRunThread(to)) return yield* reject("A subagent cannot have child threads.");
+      const seen = new Set<ThreadId>();
+      for (
+        let above: OrchestrationV2AppThread | null = to;
+        above !== null && !seen.has(above.id);
+        above = yield* findLocalParent(parentOf(above))
+      ) {
+        if (above.id === thread.id) {
+          return yield* reject("A thread cannot go under itself or a thread below it.");
+        }
+        seen.add(above.id);
+      }
+    }
+    yield* emit(
+      events,
+      command,
+    )({
+      // Like a tag, its place is organization and not activity. Older clients decode this event.
+      type: "thread.tags-updated",
+      threadId: thread.id,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...thread,
+        nestedUnder: parent,
+        ...(leavesSideChat
+          ? // Its rows never showed the thread it was forked from, so they still do not.
+            { lineage: leftSideChatLineage(thread.lineage, from.threadId), forkedFrom: null }
+          : {}),
+      },
+    });
+    const previous = yield* findLocalParent(from);
+    const child = { threadId: thread.id };
+    if (previous !== null) {
+      yield* recordChildChange(command, events, previous, child, thread.title, "removed");
+    }
+    if (to !== null) yield* recordChildChange(command, events, to, child, thread.title, "added");
+  });
+
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -7466,6 +7724,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
+    // A fork stays beside its source, unless the parent is on a machine that would not know.
+    const forkParent =
+      command.sideChat === true ||
+      sourceDeleted ||
+      !isListedThreadLineage(sourceProjection.thread.lineage)
+        ? null
+        : yield* findLocalParent(parentOf(sourceProjection.thread));
     const { targetThread, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
@@ -7484,6 +7749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
         ...(group === undefined ? {} : { group }),
+        ...(forkParent === null ? {} : { nestedUnder: { threadId: forkParent.id } }),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         createdAt: now,
@@ -7505,6 +7771,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...sourceProjection.thread, group: madeGroup },
       });
+    }
+    const parent = command.sideChat === true ? sourceProjection.thread : forkParent;
+    if (parent !== null) {
+      const child = { threadId: targetThread.id };
+      yield* recordChildChange(command, events, parent, child, targetThread.title, "added");
     }
     yield* emitEvent({
       type: "context-transfer.created",
@@ -8681,7 +8952,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    sent: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
@@ -8689,7 +8960,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
     },
   ) {
-    yield* ensureWithinTurnInputLimit(command, command.text);
+    yield* ensureWithinTurnInputLimit(sent, sent.text);
+    const command = yield* withThreadNews(sent).pipe(mapDispatchError(sent));
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
@@ -14930,12 +15202,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
-    // Editors resend only the records they know, so what the message told the agent stays.
-    const childThreads = queuedMessage.context?.childThreads;
+    // Only the server knows this news, so an edit keeps what the message already carried.
+    const { childThreads, leftSideChat } = queuedMessage.context ?? {};
     const editedContext =
       command.context === undefined
         ? {}
-        : { context: { ...command.context, ...(childThreads ? { childThreads } : {}) } };
+        : {
+            context: {
+              ...command.context,
+              ...(childThreads ? { childThreads } : {}),
+              ...(leftSideChat ? { leftSideChat } : {}),
+            },
+          };
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
@@ -19113,6 +19391,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { events: [], effects: [] };
           }
         }
+        const deleted = yield* findThread(command.threadId);
+        const parent =
+          deleted === null || isAgentRunThread(deleted)
+            ? null
+            : yield* findLocalParent(parentOf(deleted));
+        if (deleted !== null && parent !== null) {
+          const child = { threadId: deleted.id };
+          yield* recordChildChange(command, events, parent, child, deleted.title, "removed");
+        }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
         const plans = [
           yield* planDeletion(command),
@@ -19125,7 +19412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )),
         ];
         return {
-          events: plans.flatMap((plan) => plan.events),
+          events: [...plans.flatMap((plan) => plan.events), ...(yield* Ref.get(events))],
           effects: plans.flatMap((plan) => plan.effects),
           // A continuation would hold off the purge, and a late title would bring text back.
           // A start still opening its session would attach it after the detach above ran.
@@ -19199,6 +19486,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
+      case "thread.nest":
+        yield* dispatchThreadNest(command, events);
+        break;
+      case "thread.remote-child.set": {
+        const { title, ...child } = command.child;
+        const { thread } = yield* loadProjectionForCommand(command, []);
+        yield* recordChildChange(
+          command,
+          events,
+          thread,
+          child,
+          title,
+          command.nested ? "added" : "removed",
+        );
+        break;
+      }
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
         if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
@@ -19756,6 +20059,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // Nor does a place the thread already has.
+          command.type === "thread.nest" ||
+          command.type === "thread.remote-child.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -20091,6 +20397,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatch,
       );
     }
+    // Changing or dropping a parent writes to its chat too. The deletion lock, taken first, keeps
+    // two of these from waiting on each other's threads. Side chats still lock last.
+    const withParentLocks = Effect.fn("Orchestrator.withParentLocks")(function* <A, E, R>(
+      threadIds: ReadonlyArray<ThreadId>,
+      locked: Effect.Effect<A, E, R>,
+    ) {
+      const threads = yield* Effect.forEach(new Set(threadIds), (id) => findThread(id));
+      const order = threads
+        .flatMap((thread) => (thread === null ? [] : [thread]))
+        .toSorted(
+          (a, b) => Number(a.lineage.sideChat === true) - Number(b.lineage.sideChat === true),
+        );
+      return yield* order.reduceRight(
+        (effect, { id }) => threadDispatch.withLock(id, effect),
+        locked,
+      );
+    });
+    const localParentId = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const thread = yield* findThread(threadId);
+      const parent = thread === null || isAgentRunThread(thread) ? null : parentOf(thread);
+      return parent === null || parent.environmentId !== undefined ? [] : [parent.threadId];
+    });
+    const withParent = <A, E, R>(threadId: ThreadId, locked: Effect.Effect<A, E, R>) =>
+      threadDispatch.withDeletionLock(
+        localParentId(threadId).pipe(Effect.flatMap((ids) => withParentLocks(ids, locked))),
+      );
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
@@ -20104,7 +20436,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (skipsSourceLock) return yield* dispatch;
       const locked = threadDispatch.withLock(command.sourceThreadId, dispatch);
       // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
-      return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
+      return yield* command.sideChat === true ? locked : withParent(command.sourceThreadId, locked);
+    }
+    if (command.type === "thread.nest") {
+      return yield* threadDispatch.withDeletionLock(
+        Effect.gen(function* () {
+          const { parent, threadId } = command;
+          const to = parent === null || parent.environmentId !== undefined ? [] : [parent.threadId];
+          return yield* withParentLocks(
+            [...(yield* localParentId(threadId)), ...to, threadId],
+            dispatchWithReceiptEffect(command),
+          );
+        }),
+      );
     }
     if (
       command.type === "thread.delete" ||
@@ -20127,7 +20471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
+        ? withParent(command.threadId, cascade)
         : cascade;
     }
     // Taken before the lineage read, so a message whose read yields keeps its

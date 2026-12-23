@@ -50,6 +50,9 @@ import {
   revertThreadCheckpoint,
   setThreadInteractionMode,
   setThreadRuntimeMode,
+  createThread,
+  nestThread,
+  setRemoteChildThread,
   setThreadGroup,
   setThreadToolOverrides,
   pinThread,
@@ -288,6 +291,9 @@ export function createThreadEnvironmentAtoms<R, E>(
     linkIssue: threadCommand("link-issue", linkThreadIssue),
     unlinkIssue: threadCommand("unlink-issue", unlinkThreadIssue),
     setGroup: threadCommand("set-group", setThreadGroup),
+    create: threadCommand("create", createThread),
+    nest: threadCommand("nest", nestThread),
+    setRemoteChild: threadCommand("set-remote-child", setRemoteChildThread),
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
@@ -381,6 +387,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
     setGroup: rowAction(sent.setGroup),
+    nest: rowAction(sent.nest),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**
@@ -506,6 +513,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     ),
     markUnread: early(commands.markUnread, () => ThreadShellUpdates.markUnread),
     setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
+    nest: early(commands.nest, ThreadShellUpdates.nest),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),
   };

@@ -58,6 +58,8 @@ import {
   CheckIcon,
   XIcon,
   CircleStopIcon,
+  CornerDownRightIcon,
+  CornerUpLeftIcon,
   ArrowRightLeftIcon,
   ArrowRightIcon,
   EraserIcon,
@@ -158,6 +160,33 @@ export function V2LifecycleRow(props: {
         icon={GitForkIcon}
         actionLabel={item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`}
         onAction={() => props.onOpenThread(relatedThreadId)}
+      />
+    );
+  }
+  if (item.type === "child_thread") {
+    const Icon = item.change === "added" ? CornerDownRightIcon : CornerUpLeftIcon;
+    const child = (
+      <ThreadNameLink
+        environmentId={props.environmentId}
+        reference={{ ...item.child, ...(item.title === null ? {} : { title: item.title }) }}
+        onOpenThread={props.onOpenThread}
+      />
+    );
+    return (
+      <WorkLogRow
+        data-v2-item-type={item.type}
+        icon={<Icon className="size-4 text-icon-muted" aria-hidden />}
+        label={
+          item.change === "added" ? (
+            <T>
+              Child chat added <Var>{child}</Var>
+            </T>
+          ) : (
+            <T>
+              Child chat removed <Var>{child}</Var>
+            </T>
+          )
+        }
       />
     );
   }
