@@ -1801,6 +1801,10 @@ describe("sidebar thread project name", () => {
 
 it("renders chat tree children with native sidebar rows and supports drag adoption", async () => {
   using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
   const activeProject = project("active");
   const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
   const routeThreadRef: ScopedThreadRef = {
@@ -1824,21 +1828,24 @@ it("renders chat tree children with native sidebar rows and supports drag adopti
     routeThreadRef,
   });
 
-  // Compare matching titles at the demo width so wrapping does not affect row height.
   const parent = threads[1]!,
     child = threads[2]!;
+  // A long title must truncate at every depth, not push its row past the sidebar.
+  threads[2] = { ...child, title: "Thread 2 has a title far too long to fit a narrow sidebar row" };
   changeTree(() => ({ enabled: true }));
   stack.defer(() => changeTree(() => ({})));
   await using screen = await render(
-    <SidebarProvider style={{ "--sidebar-width": "360px" } as React.CSSProperties}>
-      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    <SidebarProvider>
+      <div className="flex w-64 flex-col">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
     </SidebarProvider>,
   );
   await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
   const line = (thread: EnvironmentThreadShell) =>
     screen.container
       .querySelector('[data-thread-item="' + CSS.escape(chatKey(thread)) + '"]')!
-      .closest(".chat-line")!;
+      .closest('[data-testid="chat-tree-line"]')!;
   const dataTransfer = new DataTransfer();
   for (const [node, type] of [
     [child, "dragstart"],
@@ -1851,21 +1858,24 @@ it("renders chat tree children with native sidebar rows and supports drag adopti
       );
     });
   }
-  expect(line(child).closest(".chat-family")).toBe(line(parent).closest(".chat-family"));
-  expect(line(child).closest(".chat-fold")).not.toBeNull();
-  const titleLeft = (thread: EnvironmentThreadShell) => {
-    const range = document.createRange();
-    const title = screen.getByText(thread.title, { exact: true }).first().element();
-    range.selectNodeContents(title);
-    return range.getBoundingClientRect().left;
-  };
-  expect(titleLeft(child) - titleLeft(parent)).toBeGreaterThanOrEqual(16);
-  for (const thread of [parent, child]) {
-    expect(line(thread).querySelector('[data-testid="sidebar-row-outline"]')).not.toBeNull();
-  }
+  const childList = () => line(child).closest('[data-testid="chat-tree-children"]');
+  expect(childList()?.parentElement).toBe(line(parent).parentElement);
+  const row = (thread: EnvironmentThreadShell) =>
+    line(thread).querySelector('[data-testid="sidebar-row-outline"]')!.getBoundingClientRect();
+  expect(row(child).left - row(parent).left).toBeGreaterThanOrEqual(16);
+  expect(row(child).right).toBeCloseTo(row(parent).right, 0);
+  expect(row(child).right).toBeLessThanOrEqual(256);
   expect(line(parent).getBoundingClientRect().height).toEqual(
     line(child).getBoundingClientRect().height,
   );
-  await screen.getByRole("button", { name: "Collapse", exact: true }).click();
-  expect(line(child).closest(".chat-fold")?.getAttribute("aria-hidden")).toBe("true");
+  // The line children hang from falls from the middle of the parent's chevron.
+  const chevron = line(parent).querySelector("button[data-sidebar-toggle]")!;
+  const box = chevron.getBoundingClientRect();
+  const rail = line(child).querySelector("li > span[aria-hidden]")!.getBoundingClientRect();
+  expect(Math.abs(box.left + box.width / 2 - rail.left)).toBeLessThanOrEqual(1);
+  expect(screen.container.textContent).not.toContain("Dismiss");
+  await screen.getByRole("button", { name: "Hide child chats", exact: true }).click();
+  expect(childList()?.getAttribute("aria-hidden")).toBe("true");
+  await screen.getByRole("button", { name: "Show child chats", exact: true }).click();
+  expect(childList()?.getAttribute("aria-hidden")).toBe("false");
 });

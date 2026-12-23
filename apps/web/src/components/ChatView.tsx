@@ -1,5 +1,5 @@
 import { buildThreadRouteParams } from "../threadRoutes";
-import { useChatTree } from "./chatTreeState";
+import { useChatTreeEnabled } from "./chatTreeState";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -807,7 +807,7 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  const treeMode = useChatTree().enabled;
+  const treeMode = useChatTreeEnabled();
   // Selects a quote link's location only: any other navigation would render the outgoing
   // thread once more before the route's params change.
   const routeCitationHref = useLocation({ select: selectAssistantCitationHref });

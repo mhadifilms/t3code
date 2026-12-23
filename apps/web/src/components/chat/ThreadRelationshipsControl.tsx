@@ -1,4 +1,4 @@
-import { useChatTree } from "../chatTreeState";
+import { useChatTreeEnabled } from "../chatTreeState";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -549,7 +549,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
-  const treeMode = useChatTree().enabled;
+  const treeMode = useChatTreeEnabled();
   const threadHasSubagents = useThreadHasSubagents(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();

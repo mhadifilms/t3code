@@ -125,3 +125,19 @@ it("offers explicit child and draft actions only in the corresponding sidebar ro
   expect(ids({ canReportToParent: true })).toContain("report-to-parent");
   expect(ids({})).not.toContain("report-to-parent");
 });
+
+it("offers chat tree moves in place of groups, also to read-only clients", () => {
+  const items = buildSidebarThreadMenuItems({
+    ...baseState,
+    canOperate: false,
+    confirmsDelete: true,
+    tree: { hasParent: true, parents: [{ id: "env:parent", title: "Release" }], color: undefined },
+  });
+  const find = (id: string) => items.find((item) => item.id === id);
+  expect(find("chat-top-level")?.disabled).toBeUndefined();
+  expect(find("chat-parent")?.children?.map((child) => [child.id, child.label])).toEqual([
+    ["chat-parent:env:parent", "Release"],
+  ]);
+  expect(find("chat-color")).toBeUndefined();
+  expect(find("group")).toBeUndefined();
+});

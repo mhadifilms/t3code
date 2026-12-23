@@ -177,6 +177,9 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { clearChildChanges, pendingChildChanges } from "../chatTreeState";
+import { childChatNote } from "./childChatNote";
+import { readThreadShell } from "../../state/entities";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -1200,6 +1203,24 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
+    const parentKey = scopedThreadKey(scopeThreadRef(environmentId, threadIdForSend));
+    // Approval feedback goes out as plain text, so its message leaves the note for the next one.
+    const childNote =
+      isServerThread && approvalFeedbackTarget === undefined
+        ? childChatNote(
+            {
+              text: messageTextForSend,
+              changes: pendingChildChanges(parentKey),
+              titleOf: (ref) => readThreadShell(ref)?.title ?? null,
+              canRead: (ref) =>
+                ref.environmentId === environmentId || linkedEnvironments.has(ref.environmentId),
+            },
+            m,
+          )
+        : null;
+    const mentionedContextIds = new Set(
+      composerThreadContextsSnapshot.map((record) => record.contextId),
+    );
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
@@ -1208,7 +1229,12 @@ export function useComposerSend(input: ComposerSendInput) {
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
-        threadContexts: composerThreadContextsSnapshot,
+        threadContexts: [
+          ...composerThreadContextsSnapshot,
+          ...(childNote?.contexts ?? []).filter(
+            (record) => !mentionedContextIds.has(record.contextId),
+          ),
+        ],
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
@@ -1226,7 +1252,7 @@ export function useComposerSend(input: ComposerSendInput) {
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text: childNote?.text || messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (
       isCurrentRouteThread() &&
@@ -1777,6 +1803,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (childNote) clearChildChanges(parentKey, childNote.told);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

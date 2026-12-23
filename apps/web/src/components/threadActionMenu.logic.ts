@@ -3,6 +3,7 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
+import { PROJECT_ICON_COLORS } from "../projectIconColors";
 
 export type ThreadActionMenuId =
   | "find"
@@ -22,6 +23,11 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | "new-child-chat"
   | "report-to-parent"
+  | "chat-top-level"
+  | "chat-parent"
+  | `chat-parent:${string}`
+  | "chat-color"
+  | `chat-color:${string}`
   | GroupMenuId
   | "rename"
   | "regenerate-title"
@@ -103,6 +109,14 @@ export function buildDraftActionMenuItems(
   ];
 }
 
+/** Where a chat sits in the chat tree, and where it can go. */
+export interface ChatTreeMenuState {
+  readonly hasParent: boolean;
+  readonly parents: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+  /** The branch's color. Undefined for a chat that heads no branch. */
+  readonly color?: string | undefined;
+}
+
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
@@ -156,6 +170,8 @@ export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
   "canFind" | "autoSettleEnabled" | "groups" | "supports"
 > & {
+  /** Set while the chat tree is on, which has no groups. */
+  readonly tree?: ChatTreeMenuState;
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
@@ -166,6 +182,8 @@ export type SidebarThreadMenuState = Omit<
  * Hand off are only submenus; their children decide.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  // The chat tree is kept on this device.
+  if (/^chat-(top-level|parent|color)/.test(action)) return false;
   return ![
     "find",
     "organize",
@@ -368,6 +386,42 @@ function lockForReadOnly(
   });
 }
 
+function chatTreeItems(
+  tree: ChatTreeMenuState,
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  return [
+    ...(tree.hasParent
+      ? [{ id: "chat-top-level" as const, label: resolve(msg("Move to top level")) }]
+      : []),
+    ...(tree.parents.length > 0
+      ? [
+          {
+            id: "chat-parent" as const,
+            label: resolve(msg("Move under")),
+            children: tree.parents.map(({ id, title }) => ({
+              id: `chat-parent:${id}` as const,
+              label: title,
+            })),
+          },
+        ]
+      : []),
+    ...(tree.color !== undefined
+      ? [
+          {
+            id: "chat-color" as const,
+            label: resolve(msg("Color")),
+            children: PROJECT_ICON_COLORS.map((color) => ({
+              id: `chat-color:${color.value}` as const,
+              label: typeof color.label === "string" ? color.label : resolve(color.label),
+              checked: color.value === tree.color,
+            })),
+          },
+        ]
+      : []),
+  ];
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -491,6 +545,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
+      ...(state.tree ? chatTreeItems(state.tree, resolve) : []),
       ...submenuOrSingle(
         {
           id: "organize",

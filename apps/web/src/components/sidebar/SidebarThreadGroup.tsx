@@ -108,7 +108,7 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
 const UNREAD_DONE_RANK = 6;
 
 /** The status of the member whose row status is most urgent, or null when none has one. */
-function resolveHeadingStatus(
+export function resolveHeadingStatus(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
 ) {

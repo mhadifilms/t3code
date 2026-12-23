@@ -79,6 +79,33 @@ describe("sidebar keyboard navigation", () => {
     expect(group.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("folds a branch by its chevron without opening the row", () => {
+    using tree = setup();
+    const parent = tree.row("parent");
+    const child = tree.row("child", "parent");
+    const toggle = document.createElement("span");
+    toggle.dataset.sidebarToggle = "";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!expanded));
+    });
+    parent.append(toggle);
+    const open = vi.fn();
+    parent.addEventListener("click", open);
+    tree.install();
+    parent.focus();
+    press(parent, "ArrowRight");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    press(parent, "ArrowRight");
+    expect(document.activeElement).toBe(child);
+    press(child, "ArrowLeft");
+    press(parent, "ArrowLeft");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("does not pull focus back after a click outside the rows", async () => {
     using tree = setup();
     const first = tree.row("first");
